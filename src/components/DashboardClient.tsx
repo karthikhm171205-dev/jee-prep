@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -13,6 +13,7 @@ import {
   FileUp,
   Flame,
   Layers,
+  Search,
   Trash2,
   User,
 } from "lucide-react";
@@ -41,9 +42,11 @@ interface HealthData {
   examCounts: { MAINS: number; ADVANCED: number };
 }
 
+type CategoryFilter = "ALL" | "MAINS_ONLY" | "HYBRID_ADV" | "HYBRID" | "ADV";
+
 const MODE_LABELS: Record<TestMode, string> = {
-  CUSTOM_HYBRID: "Hybrid Mix",
-  OFFICIAL_MAINS: "JEE Main",
+  CUSTOM_HYBRID: "Hybrid (Main + Adv)",
+  OFFICIAL_MAINS: "JEE Main Only",
   OFFICIAL_ADVANCED_P1: "JEE Adv Paper 1",
   OFFICIAL_ADVANCED_P2: "JEE Adv Paper 2",
 };
@@ -54,6 +57,8 @@ const MODE_BADGE_CLASS: Record<TestMode, string> = {
   OFFICIAL_ADVANCED_P1: "bg-purple-50 text-purple-700 border-purple-200",
   OFFICIAL_ADVANCED_P2: "bg-violet-50 text-violet-700 border-violet-200",
 };
+
+const PAGE_SIZE = 20;
 
 export function DashboardClient() {
   const router = useRouter();
@@ -66,6 +71,10 @@ export function DashboardClient() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [launchingTestId, setLaunchingTestId] = useState<string | null>(null);
   const [candidateName, setCandidateName] = useState("JEE Aspirant");
+
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
 
   const fetchDashboardData = useCallback(async () => {
     const [healthRes, testsRes, attemptsRes] = await Promise.all([
@@ -153,6 +162,59 @@ export function DashboardClient() {
     };
   }, [fetchDashboardData]);
 
+  const counts = useMemo(() => {
+    const mainsOnly = builtInTests.filter(
+      (t) => t.mode === "OFFICIAL_MAINS"
+    ).length;
+    const hybrid = builtInTests.filter(
+      (t) => t.mode === "CUSTOM_HYBRID"
+    ).length;
+    const adv = builtInTests.filter(
+      (t) =>
+        t.mode === "OFFICIAL_ADVANCED_P1" || t.mode === "OFFICIAL_ADVANCED_P2"
+    ).length;
+    return {
+      total: builtInTests.length,
+      mainsOnly,
+      hybridAdv: hybrid + adv,
+      hybrid,
+      adv,
+    };
+  }, [builtInTests]);
+
+  const filteredTests = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return builtInTests.filter((t) => {
+      if (categoryFilter === "MAINS_ONLY" && t.mode !== "OFFICIAL_MAINS") {
+        return false;
+      }
+      if (categoryFilter === "HYBRID_ADV" && t.mode === "OFFICIAL_MAINS") {
+        return false;
+      }
+      if (categoryFilter === "HYBRID" && t.mode !== "CUSTOM_HYBRID") {
+        return false;
+      }
+      if (
+        categoryFilter === "ADV" &&
+        t.mode !== "OFFICIAL_ADVANCED_P1" &&
+        t.mode !== "OFFICIAL_ADVANCED_P2"
+      ) {
+        return false;
+      }
+      if (q && !t.title.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [builtInTests, categoryFilter, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTests.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedTests = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredTests.slice(start, start + PAGE_SIZE);
+  }, [filteredTests, safePage]);
+
   const handleAttendTest = async (testId: string) => {
     setLaunchingTestId(testId);
     setErrorMsg(null);
@@ -204,7 +266,8 @@ export function DashboardClient() {
                 JEE PYQ Mock &amp; Concept Analyzer
               </h1>
               <p className="text-xs text-slate-500">
-                Official NTA CBT Simulator &middot; Built-In PYQ Mock Tests
+                Official NTA CBT Simulator &middot; {counts.total} Built-In
+                Mock Tests
               </p>
             </div>
           </div>
@@ -269,21 +332,24 @@ export function DashboardClient() {
             <div>
               <div className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white">
                 <Layers className="h-3.5 w-3.5" />
-                Pre-Built PYQ Mock Tests
+                {counts.total} Pre-Built Mock Tests ({counts.mainsOnly} Mains
+                Only + {counts.hybridAdv} Hybrid &amp; Advanced)
               </div>
               <h2 className="mt-2 text-xl font-bold tracking-tight text-slate-900">
                 Select a Mock Test to Attend
               </h2>
               <p className="text-xs text-slate-500">
                 All tests are pre-assembled with official NTA/IIT timing,
-                marking schemes, and concept tags. Just click{" "}
-                <strong>Attend Test</strong> to begin.
+                marking schemes, and concept tags. Click{" "}
+                <strong>Attend Test</strong> to begin immediately.
               </p>
             </div>
 
             <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5">
               <User className="h-4 w-4 text-slate-400" />
               <input
+                id="candidate-name"
+                name="candidateName"
                 type="text"
                 value={candidateName}
                 onChange={(e) => setCandidateName(e.target.value)}
@@ -294,81 +360,190 @@ export function DashboardClient() {
             </div>
           </div>
 
+          {/* Filter Tabs & Search */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "ALL", label: `All Tests (${counts.total})` },
+                  {
+                    id: "MAINS_ONLY",
+                    label: `JEE Main Only (${counts.mainsOnly})`,
+                  },
+                  {
+                    id: "HYBRID_ADV",
+                    label: `Hybrid + Advanced (${counts.hybridAdv})`,
+                  },
+                  { id: "HYBRID", label: `Hybrid Mix (${counts.hybrid})` },
+                  { id: "ADV", label: `JEE Advanced (${counts.adv})` },
+                ] as Array<{ id: CategoryFilter; label: string }>
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setCategoryFilter(tab.id);
+                    setCurrentPage(1);
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    categoryFilter === tab.id
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Search mock test #..."
+                aria-label="Search mock tests"
+                className="w-52 rounded-lg border border-slate-300 py-1.5 pr-3 pl-8 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
+              />
+            </div>
+          </div>
+
           {loading ? (
-            <div className="grid gap-5 md:grid-cols-2">
+            <div className="grid gap-4 md:grid-cols-2">
               {[1, 2, 3, 4].map((n) => (
                 <div
                   key={n}
-                  className="h-48 animate-pulse rounded-xl border border-slate-200 bg-white p-6"
+                  className="h-44 animate-pulse rounded-xl border border-slate-200 bg-white p-6"
                 />
               ))}
             </div>
+          ) : paginatedTests.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-white py-10 text-center text-sm text-slate-500">
+              No mock tests matched your search.
+            </div>
           ) : (
-            <div className="grid gap-5 md:grid-cols-2">
-              {builtInTests.map((test) => {
-                const isLaunching = launchingTestId === test._id;
-                return (
-                  <div
-                    key={test._id}
-                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-6 shadow-xs transition hover:border-slate-300"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`rounded-md border px-2.5 py-0.5 text-xs font-semibold ${
-                            MODE_BADGE_CLASS[test.mode]
+            <>
+              <div className="grid gap-4 md:grid-cols-2">
+                {paginatedTests.map((test) => {
+                  const isLaunching = launchingTestId === test._id;
+                  return (
+                    <div
+                      key={test._id}
+                      className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-slate-300"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`rounded-md border px-2.5 py-0.5 text-xs font-semibold ${
+                              MODE_BADGE_CLASS[test.mode]
+                            }`}
+                          >
+                            {MODE_LABELS[test.mode]}
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-mono text-xs font-medium text-slate-700">
+                            <Clock className="h-3 w-3" />
+                            {test.durationMinutes}:00
+                          </span>
+                        </div>
+
+                        <h3 className="mt-2.5 text-sm font-bold text-slate-900 sm:text-base">
+                          {test.title}
+                        </h3>
+                        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                          {test.description}
+                        </p>
+                      </div>
+
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3.5">
+                        <div className="flex items-center gap-3 font-mono text-xs text-slate-600">
+                          <span>
+                            <strong className="text-slate-900">
+                              {test.questionCount}
+                            </strong>{" "}
+                            Questions
+                          </span>
+                          <span>&middot;</span>
+                          <span className="inline-flex items-center gap-1">
+                            <Award className="h-3.5 w-3.5 text-slate-400" />
+                            <strong className="text-slate-900">
+                              {test.totalMarks}
+                            </strong>{" "}
+                            Marks
+                          </span>
+                          <span>&middot;</span>
+                          <span>PCM</span>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={mongoMissing || launchingTestId !== null}
+                          onClick={() => handleAttendTest(test._id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {isLaunching ? "Launching CBT..." : "Attend Test"}
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Pagination */}
+              {totalPages > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs">
+                  <span className="text-slate-500">
+                    Showing {(safePage - 1) * PAGE_SIZE + 1}&ndash;
+                    {Math.min(safePage * PAGE_SIZE, filteredTests.length)} of{" "}
+                    <strong className="text-slate-900">
+                      {filteredTests.length}
+                    </strong>{" "}
+                    mock tests
+                  </span>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safePage === 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="rounded border border-slate-300 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      Prev
+                    </button>
+                    {Array.from({ length: totalPages }, (_, idx) => idx + 1).map(
+                      (page) => (
+                        <button
+                          key={page}
+                          type="button"
+                          onClick={() => setCurrentPage(page)}
+                          className={`rounded px-2.5 py-1 font-mono font-semibold ${
+                            page === safePage
+                              ? "bg-slate-900 text-white"
+                              : "border border-slate-200 text-slate-700 hover:bg-slate-50"
                           }`}
                         >
-                          {MODE_LABELS[test.mode]}
-                        </span>
-                        <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-mono text-xs font-medium text-slate-700">
-                          <Clock className="h-3 w-3" />
-                          {test.durationMinutes}:00
-                        </span>
-                      </div>
-
-                      <h3 className="mt-3 text-base font-bold text-slate-900">
-                        {test.title}
-                      </h3>
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
-                        {test.description}
-                      </p>
-                    </div>
-
-                    <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-                      <div className="flex items-center gap-3 font-mono text-xs text-slate-600">
-                        <span>
-                          <strong className="text-slate-900">
-                            {test.questionCount}
-                          </strong>{" "}
-                          Questions
-                        </span>
-                        <span>&middot;</span>
-                        <span className="inline-flex items-center gap-1">
-                          <Award className="h-3.5 w-3.5 text-slate-400" />
-                          <strong className="text-slate-900">
-                            {test.totalMarks}
-                          </strong>{" "}
-                          Marks
-                        </span>
-                        <span>&middot;</span>
-                        <span>PCM</span>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={mongoMissing || launchingTestId !== null}
-                        onClick={() => handleAttendTest(test._id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {isLaunching ? "Launching CBT..." : "Attend Test"}
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                          {page}
+                        </button>
+                      )
+                    )}
+                    <button
+                      type="button"
+                      disabled={safePage === totalPages}
+                      onClick={() =>
+                        setCurrentPage((p) => Math.min(totalPages, p + 1))
+                      }
+                      className="rounded border border-slate-300 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      Next
+                    </button>
                   </div>
-                );
-              })}
-            </div>
+                </div>
+              )}
+            </>
           )}
         </section>
 

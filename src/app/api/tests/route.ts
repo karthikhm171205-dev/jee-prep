@@ -18,12 +18,19 @@ import type { QuestionDTO, Subject, TestConfigInput, TestMode } from "@/types/je
 
 const SUBJECT_ORDER: Subject[] = ["PHYSICS", "CHEMISTRY", "MATHEMATICS"];
 
-const PRESET_ORDER = [
-  "BUILTIN_HYBRID_70_30",
-  "BUILTIN_OFFICIAL_MAINS",
-  "BUILTIN_OFFICIAL_ADV_P1",
-  "BUILTIN_OFFICIAL_ADV_P2",
-];
+function presetSortRank(presetKey?: string): [number, number] {
+  if (!presetKey) return [99, 0];
+  if (presetKey.startsWith("BUILTIN_MAINS_")) {
+    return [0, Number(presetKey.replace("BUILTIN_MAINS_", "")) || 0];
+  }
+  if (presetKey.startsWith("BUILTIN_HYBRID_")) {
+    return [1, Number(presetKey.replace("BUILTIN_HYBRID_", "")) || 0];
+  }
+  if (presetKey.startsWith("BUILTIN_ADV_")) {
+    return [2, Number(presetKey.replace("BUILTIN_ADV_", "")) || 0];
+  }
+  return [99, 0];
+}
 
 function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
@@ -65,9 +72,10 @@ export async function GET() {
 
     const builtInDocs = await TestModel.find({ isBuiltIn: true }).lean();
     const sorted = builtInDocs.sort((a, b) => {
-      const ia = PRESET_ORDER.indexOf(a.presetKey ?? "");
-      const ib = PRESET_ORDER.indexOf(b.presetKey ?? "");
-      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      const [ga, na] = presetSortRank(a.presetKey);
+      const [gb, nb] = presetSortRank(b.presetKey);
+      if (ga !== gb) return ga - gb;
+      return na - nb;
     });
 
     const tests = sorted.map((t) => ({

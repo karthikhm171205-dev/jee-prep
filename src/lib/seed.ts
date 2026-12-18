@@ -28,6 +28,22 @@ function questionToDto(q: IQuestion): QuestionDTO {
   };
 }
 
+function deterministicShuffle<T>(items: T[], seedInput: number): T[] {
+  const arr = [...items];
+  let seed = seedInput >>> 0;
+  const nextRand = () => {
+    seed += 0x6d2b79f5;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 function orderBySubjectAndType(qs: IQuestion[]): IQuestion[] {
   const typeOrder: Record<string, number> = {
     SINGLE_CHOICE: 0,
@@ -49,9 +65,150 @@ function computeTotalMarks(qs: IQuestion[], mode: TestMode): number {
   }, 0);
 }
 
+const FOCUS_THEMES = [
+  "Full Syllabus Mock",
+  "High-Yield PYQ Set",
+  "Speed & Accuracy Drill",
+  "Concept Mastery Paper",
+  "Rank Booster Series",
+];
+
+export interface BuiltInPresetSpec {
+  presetKey: string;
+  title: string;
+  description: string;
+  mode: TestMode;
+  mainsPercent: number;
+  advancedPercent: number;
+  questions: IQuestion[];
+}
+
+export function generate100BuiltInPresets(
+  allQuestions: IQuestion[]
+): BuiltInPresetSpec[] {
+  const mainsPool = allQuestions.filter((q) => q.examType === "MAINS");
+  const advPool = allQuestions.filter((q) => q.examType === "ADVANCED");
+  const presets: BuiltInPresetSpec[] = [];
+
+  // 1) 50 JEE Main Only Mock Tests (BUILTIN_MAINS_01 .. BUILTIN_MAINS_50)
+  for (let i = 1; i <= 50; i++) {
+    const num = String(i).padStart(2, "0");
+    const theme = FOCUS_THEMES[(i - 1) % FOCUS_THEMES.length];
+
+    const selected: IQuestion[] = [];
+    for (const subj of SUBJECT_ORDER) {
+      const subjQs = deterministicShuffle(
+        mainsPool.filter((q) => q.subject === subj),
+        1000 + i * 31 + subj.length
+      );
+      const mcqs = subjQs
+        .filter((q) => q.questionType === "SINGLE_CHOICE")
+        .slice(0, 20);
+      const numericals = subjQs
+        .filter((q) => q.questionType === "NUMERICAL")
+        .slice(0, 5);
+      selected.push(...mcqs, ...numericals);
+    }
+
+    presets.push({
+      presetKey: `BUILTIN_MAINS_${num}`,
+      title: `JEE Main Mock Test #${i} — ${theme}`,
+      description:
+        "Official NTA JEE Main pattern: Section A Single-Choice MCQs (+4 / -1) & Section B Numerical Value questions (+4 / -1, nearest integer).",
+      mode: "OFFICIAL_MAINS",
+      mainsPercent: 100,
+      advancedPercent: 0,
+      questions: selected,
+    });
+  }
+
+  // 2) 25 Hybrid (JEE Main + JEE Advanced Mix) Mock Tests (BUILTIN_HYBRID_01 .. BUILTIN_HYBRID_25)
+  const hybridRatios = [
+    [70, 30],
+    [60, 40],
+    [80, 20],
+    [50, 50],
+    [70, 30],
+  ];
+  for (let i = 1; i <= 25; i++) {
+    const num = String(i).padStart(2, "0");
+    const [mainsPct, advPct] = hybridRatios[(i - 1) % hybridRatios.length];
+    const theme = FOCUS_THEMES[(i - 1) % FOCUS_THEMES.length];
+
+    const targetTotal = Math.min(allQuestions.length, 20 + (i % 3 === 0 ? 10 : 0));
+    const targetMains = Math.round((targetTotal * mainsPct) / 100);
+    const targetAdv = targetTotal - targetMains;
+
+    const shuffledMains = deterministicShuffle(mainsPool, 2000 + i * 47);
+    const shuffledAdv = deterministicShuffle(advPool, 3000 + i * 53);
+
+    const picked = orderBySubjectAndType([
+      ...shuffledMains.slice(0, targetMains),
+      ...shuffledAdv.slice(0, targetAdv),
+    ]);
+
+    presets.push({
+      presetKey: `BUILTIN_HYBRID_${num}`,
+      title: `Hybrid PYQ Mock #${i} (${mainsPct}% Main + ${advPct}% Adv) — ${theme}`,
+      description:
+        "Combined JEE Main & JEE Advanced PYQ paper applying dynamic NTA/IIT per-question marking and partial scoring.",
+      mode: "CUSTOM_HYBRID",
+      mainsPercent: mainsPct,
+      advancedPercent: advPct,
+      questions: picked,
+    });
+  }
+
+  // 3) 25 JEE Advanced Mock Tests (BUILTIN_ADV_01 .. BUILTIN_ADV_25, Paper 1 & Paper 2)
+  for (let i = 1; i <= 25; i++) {
+    const num = String(i).padStart(2, "0");
+    const isPaper1 = i % 2 === 1;
+    const paperNum = isPaper1 ? 1 : 2;
+    const mode: TestMode = isPaper1
+      ? "OFFICIAL_ADVANCED_P1"
+      : "OFFICIAL_ADVANCED_P2";
+    const theme = FOCUS_THEMES[(i - 1) % FOCUS_THEMES.length];
+
+    const selected: IQuestion[] = [];
+    for (const subj of SUBJECT_ORDER) {
+      const subjQs = deterministicShuffle(
+        advPool.filter((q) => q.subject === subj),
+        4000 + i * 59 + subj.length
+      );
+      const singles = subjQs
+        .filter((q) => q.questionType === "SINGLE_CHOICE")
+        .slice(0, 6);
+      const multis = subjQs
+        .filter((q) => q.questionType === "MULTIPLE_CHOICE")
+        .slice(0, 6);
+      const nums = subjQs
+        .filter((q) => q.questionType === "NUMERICAL")
+        .slice(0, 6);
+
+      if (isPaper1) {
+        selected.push(...singles, ...multis, ...nums);
+      } else {
+        selected.push(...multis, ...nums, ...singles);
+      }
+    }
+
+    presets.push({
+      presetKey: `BUILTIN_ADV_${num}`,
+      title: `JEE Advanced Mock #${i} (Paper ${paperNum}) — ${theme}`,
+      description: `Official IIT JEE Advanced Paper ${paperNum} pattern: Single Correct (+3 / -1), Multiple Correct partial (+4/+3/+2/+1/-2), and Numericals (+4 / 0).`,
+      mode,
+      mainsPercent: 0,
+      advancedPercent: 100,
+      questions: selected,
+    });
+  }
+
+  return presets;
+}
+
 export async function ensureBuiltInTests(forceRefresh = false) {
   const existingCount = await TestModel.countDocuments({ isBuiltIn: true });
-  if (existingCount >= 4 && !forceRefresh) {
+  if (existingCount >= 100 && !forceRefresh) {
     return;
   }
 
@@ -60,135 +217,50 @@ export async function ensureBuiltInTests(forceRefresh = false) {
 
   const user = await ensureDefaultUser();
 
-  const mainsPool = orderBySubjectAndType(
-    allQuestions.filter((q) => q.examType === "MAINS")
-  );
-  const advPool = orderBySubjectAndType(
-    allQuestions.filter((q) => q.examType === "ADVANCED")
-  );
-
-  // Built-in 1: Hybrid 70% JEE Main + 30% JEE Advanced (balanced across Phy, Chem, Math)
-  const hybridMains: IQuestion[] = [];
-  const hybridAdv: IQuestion[] = [];
-  for (const subj of SUBJECT_ORDER) {
-    hybridMains.push(
-      ...mainsPool.filter((q) => q.subject === subj).slice(0, 5)
-    );
-    hybridAdv.push(...advPool.filter((q) => q.subject === subj).slice(0, 2));
-  }
-  const hybridQs = orderBySubjectAndType([
-    ...hybridMains.slice(0, 14),
-    ...hybridAdv.slice(0, 6),
-  ]);
-
-  // Built-in 2: Official JEE Main Pattern (20 MCQ + 5 Numerical per subject max)
-  const officialMainsQs: IQuestion[] = [];
-  for (const subj of SUBJECT_ORDER) {
-    const subjQs = mainsPool.filter((q) => q.subject === subj);
-    officialMainsQs.push(
-      ...subjQs.filter((q) => q.questionType === "SINGLE_CHOICE").slice(0, 20),
-      ...subjQs.filter((q) => q.questionType === "NUMERICAL").slice(0, 5)
-    );
-  }
-
-  // Built-in 3: Official JEE Advanced Paper 1 (Single -> Multiple -> Numerical)
-  const advP1Qs: IQuestion[] = [];
-  for (const subj of SUBJECT_ORDER) {
-    const subjQs = advPool.filter((q) => q.subject === subj);
-    advP1Qs.push(
-      ...subjQs.filter((q) => q.questionType === "SINGLE_CHOICE").slice(0, 6),
-      ...subjQs.filter((q) => q.questionType === "MULTIPLE_CHOICE").slice(0, 6),
-      ...subjQs.filter((q) => q.questionType === "NUMERICAL").slice(0, 6)
-    );
-  }
-
-  // Built-in 4: Official JEE Advanced Paper 2 (Multiple -> Numerical -> Single)
-  const advP2Qs: IQuestion[] = [];
-  for (const subj of SUBJECT_ORDER) {
-    const subjQs = advPool.filter((q) => q.subject === subj);
-    advP2Qs.push(
-      ...subjQs.filter((q) => q.questionType === "MULTIPLE_CHOICE").slice(0, 6),
-      ...subjQs.filter((q) => q.questionType === "NUMERICAL").slice(0, 6),
-      ...subjQs.filter((q) => q.questionType === "SINGLE_CHOICE").slice(0, 6)
-    );
-  }
-
-  const presets: Array<{
-    presetKey: string;
-    title: string;
-    description: string;
-    mode: TestMode;
-    mainsPercent: number;
-    advancedPercent: number;
-    questions: IQuestion[];
-  }> = [
-    {
-      presetKey: "BUILTIN_HYBRID_70_30",
-      title: "Hybrid PYQ Mock Test #1 (70% Main + 30% Adv)",
-      description:
-        "Pre-built full-syllabus hybrid mock combining JEE Main and JEE Advanced PYQs across Physics, Chemistry, and Mathematics with dynamic marking.",
-      mode: "CUSTOM_HYBRID",
-      mainsPercent: 70,
-      advancedPercent: 30,
-      questions: hybridQs,
+  // Remove old legacy 4-preset keys if upgrading to the 100-test bank
+  await TestModel.deleteMany({
+    isBuiltIn: true,
+    presetKey: {
+      $in: [
+        "BUILTIN_HYBRID_70_30",
+        "BUILTIN_OFFICIAL_MAINS",
+        "BUILTIN_OFFICIAL_ADV_P1",
+        "BUILTIN_OFFICIAL_ADV_P2",
+      ],
     },
-    {
-      presetKey: "BUILTIN_OFFICIAL_MAINS",
-      title: "JEE Main Full-Length Pattern Mock #1",
-      description:
-        "Official NTA JEE Main pattern: Section A Single-Choice MCQs (+4 / -1) and Section B Numerical Value questions (+4 / -1, nearest integer).",
-      mode: "OFFICIAL_MAINS",
-      mainsPercent: 100,
-      advancedPercent: 0,
-      questions: officialMainsQs,
-    },
-    {
-      presetKey: "BUILTIN_OFFICIAL_ADV_P1",
-      title: "JEE Advanced — Paper 1 Mock Test",
-      description:
-        "Official IIT JEE Advanced Paper 1 format featuring Single Correct (+3 / -1), Multiple Correct with partial marking (+4/+3/+2/+1/-2), and Numericals (+4 / 0).",
-      mode: "OFFICIAL_ADVANCED_P1",
-      mainsPercent: 0,
-      advancedPercent: 100,
-      questions: advP1Qs,
-    },
-    {
-      presetKey: "BUILTIN_OFFICIAL_ADV_P2",
-      title: "JEE Advanced — Paper 2 Mock Test",
-      description:
-        "Official IIT JEE Advanced Paper 2 format leading with Multiple-Correct partial-marking problems, Non-Negative Integers, and Single Correct MCQs.",
-      mode: "OFFICIAL_ADVANCED_P2",
-      mainsPercent: 0,
-      advancedPercent: 100,
-      questions: advP2Qs,
-    },
-  ];
+  });
 
-  for (const preset of presets) {
-    if (preset.questions.length === 0) continue;
-    await TestModel.findOneAndUpdate(
-      { presetKey: preset.presetKey },
-      {
-        $set: {
-          title: preset.title,
-          description: preset.description,
-          presetKey: preset.presetKey,
-          isBuiltIn: true,
-          mode: preset.mode,
-          durationMinutes: 180,
-          subjects: SUBJECT_ORDER,
-          difficultyRatio: {
-            mainsPercent: preset.mainsPercent,
-            advancedPercent: preset.advancedPercent,
+  const presets = generate100BuiltInPresets(allQuestions);
+  const ops = presets
+    .filter((p) => p.questions.length > 0)
+    .map((preset) => ({
+      updateOne: {
+        filter: { presetKey: preset.presetKey },
+        update: {
+          $set: {
+            title: preset.title,
+            description: preset.description,
+            presetKey: preset.presetKey,
+            isBuiltIn: true,
+            mode: preset.mode,
+            durationMinutes: 180,
+            subjects: SUBJECT_ORDER,
+            difficultyRatio: {
+              mainsPercent: preset.mainsPercent,
+              advancedPercent: preset.advancedPercent,
+            },
+            chapters: [],
+            questionIds: preset.questions.map((q) => q._id),
+            totalMarks: computeTotalMarks(preset.questions, preset.mode),
+            createdBy: user._id,
           },
-          chapters: [],
-          questionIds: preset.questions.map((q) => q._id),
-          totalMarks: computeTotalMarks(preset.questions, preset.mode),
-          createdBy: user._id,
         },
+        upsert: true,
       },
-      { upsert: true, new: true }
-    );
+    }));
+
+  if (ops.length > 0) {
+    await TestModel.bulkWrite(ops, { ordered: false });
   }
 }
 
