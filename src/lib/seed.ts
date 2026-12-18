@@ -201,70 +201,89 @@ export function generate100BuiltInPresets(
   return presets;
 }
 
-export async function ensureBuiltInTests(forceRefresh = false) {
-  const existingCount = await TestModel.countDocuments({ isBuiltIn: true });
-  const hasStaleMains =
-    existingCount > 0 &&
-    (await TestModel.exists({
-      isBuiltIn: true,
-      mode: "OFFICIAL_MAINS",
-      $expr: { $lt: [{ $size: "$questionIds" }, 75] },
-    }));
+declare global {
+  var seedQuestionsPromise:
+    | Promise<{ seeded: boolean; totalQuestions: number }>
+    | undefined;
+  var builtInTestsPromise: Promise<void> | undefined;
+}
 
-  if (existingCount >= 100 && !hasStaleMains && !forceRefresh) {
-    return;
+export async function ensureBuiltInTests(forceRefresh = false) {
+  if (!forceRefresh && global.builtInTestsPromise) {
+    return global.builtInTestsPromise;
   }
 
-  const allQuestions = await QuestionModel.find().sort({ _id: 1 }).exec();
-  if (allQuestions.length === 0) return;
+  const run = async () => {
+    const existingCount = await TestModel.countDocuments({ isBuiltIn: true });
+    const hasStaleMains =
+      existingCount > 0 &&
+      (await TestModel.exists({
+        isBuiltIn: true,
+        mode: "OFFICIAL_MAINS",
+        $expr: { $lt: [{ $size: "$questionIds" }, 75] },
+      }));
 
-  const user = await ensureDefaultUser();
+    if (existingCount >= 100 && !hasStaleMains && !forceRefresh) {
+      return;
+    }
 
-  // Remove old legacy 4-preset keys if upgrading to the 100-test bank
-  await TestModel.deleteMany({
-    isBuiltIn: true,
-    presetKey: {
-      $in: [
-        "BUILTIN_HYBRID_70_30",
-        "BUILTIN_OFFICIAL_MAINS",
-        "BUILTIN_OFFICIAL_ADV_P1",
-        "BUILTIN_OFFICIAL_ADV_P2",
-      ],
-    },
+    const allQuestions = await QuestionModel.find().sort({ _id: 1 }).exec();
+    if (allQuestions.length === 0) return;
+
+    const user = await ensureDefaultUser();
+
+    // Remove old legacy 4-preset keys if upgrading to the 100-test bank
+    await TestModel.deleteMany({
+      isBuiltIn: true,
+      presetKey: {
+        $in: [
+          "BUILTIN_HYBRID_70_30",
+          "BUILTIN_OFFICIAL_MAINS",
+          "BUILTIN_OFFICIAL_ADV_P1",
+          "BUILTIN_OFFICIAL_ADV_P2",
+        ],
+      },
+    });
+
+    const presets = generate100BuiltInPresets(allQuestions);
+    const ops = presets
+      .filter((p) => p.questions.length > 0)
+      .map((preset) => ({
+        updateOne: {
+          filter: { presetKey: preset.presetKey },
+          update: {
+            $set: {
+              title: preset.title,
+              description: preset.description,
+              presetKey: preset.presetKey,
+              isBuiltIn: true,
+              mode: preset.mode,
+              durationMinutes: 180,
+              subjects: SUBJECT_ORDER,
+              difficultyRatio: {
+                mainsPercent: preset.mainsPercent,
+                advancedPercent: preset.advancedPercent,
+              },
+              chapters: [],
+              questionIds: preset.questions.map((q) => q._id),
+              totalMarks: computeTotalMarks(preset.questions, preset.mode),
+              createdBy: user._id,
+            },
+          },
+          upsert: true,
+        },
+      }));
+
+    if (ops.length > 0) {
+      await TestModel.bulkWrite(ops, { ordered: false });
+    }
+  };
+
+  global.builtInTestsPromise = run().finally(() => {
+    global.builtInTestsPromise = undefined;
   });
 
-  const presets = generate100BuiltInPresets(allQuestions);
-  const ops = presets
-    .filter((p) => p.questions.length > 0)
-    .map((preset) => ({
-      updateOne: {
-        filter: { presetKey: preset.presetKey },
-        update: {
-          $set: {
-            title: preset.title,
-            description: preset.description,
-            presetKey: preset.presetKey,
-            isBuiltIn: true,
-            mode: preset.mode,
-            durationMinutes: 180,
-            subjects: SUBJECT_ORDER,
-            difficultyRatio: {
-              mainsPercent: preset.mainsPercent,
-              advancedPercent: preset.advancedPercent,
-            },
-            chapters: [],
-            questionIds: preset.questions.map((q) => q._id),
-            totalMarks: computeTotalMarks(preset.questions, preset.mode),
-            createdBy: user._id,
-          },
-        },
-        upsert: true,
-      },
-    }));
-
-  if (ops.length > 0) {
-    await TestModel.bulkWrite(ops, { ordered: false });
-  }
+  return global.builtInTestsPromise;
 }
 
 export async function ensureDefaultUser() {
@@ -285,26 +304,38 @@ export async function ensureSeedQuestions(): Promise<{
   seeded: boolean;
   totalQuestions: number;
 }> {
-  const count = await QuestionModel.countDocuments();
-  if (count >= SEED_QUESTIONS.length) {
-    await ensureBuiltInTests();
-    return { seeded: false, totalQuestions: count };
+  if (global.seedQuestionsPromise) {
+    return global.seedQuestionsPromise;
   }
 
-  const existing = await QuestionModel.find({}, { questionText: 1 }).lean();
-  const existingSet = new Set(existing.map((q) => q.questionText));
-  const missing = SEED_QUESTIONS.filter(
-    (q) => !existingSet.has(q.questionText)
-  );
+  const run = async () => {
+    const count = await QuestionModel.countDocuments();
+    if (count >= SEED_QUESTIONS.length) {
+      await ensureBuiltInTests();
+      return { seeded: false, totalQuestions: count };
+    }
 
-  if (missing.length > 0) {
-    await QuestionModel.insertMany(missing);
-  }
-  await ensureDefaultUser();
-  await ensureBuiltInTests(true);
+    const existing = await QuestionModel.find({}, { questionText: 1 }).lean();
+    const existingSet = new Set(existing.map((q) => q.questionText));
+    const missing = SEED_QUESTIONS.filter(
+      (q) => !existingSet.has(q.questionText)
+    );
 
-  const updatedCount = await QuestionModel.countDocuments();
-  return { seeded: missing.length > 0, totalQuestions: updatedCount };
+    if (missing.length > 0) {
+      await QuestionModel.insertMany(missing);
+    }
+    await ensureDefaultUser();
+    await ensureBuiltInTests(true);
+
+    const updatedCount = await QuestionModel.countDocuments();
+    return { seeded: missing.length > 0, totalQuestions: updatedCount };
+  };
+
+  global.seedQuestionsPromise = run().finally(() => {
+    global.seedQuestionsPromise = undefined;
+  });
+
+  return global.seedQuestionsPromise;
 }
 
 export function validateQuestionPayload(
