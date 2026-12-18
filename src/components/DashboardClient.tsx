@@ -288,9 +288,17 @@ export function DashboardClient() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div
+      className="min-h-screen bg-slate-900 text-slate-900"
+      style={{
+        backgroundImage: "url('/images/iit-entrance.jpg')",
+        backgroundSize: "cover",
+        backgroundPosition: "center",
+        backgroundAttachment: "fixed",
+      }}
+    >
       {/* Minimalist Top Bar */}
-      <header className="border-b border-slate-200 bg-white">
+      <header className="border-b border-slate-200/80 bg-white/92 backdrop-blur-xs">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-sm font-bold text-white">
@@ -376,6 +384,23 @@ export function DashboardClient() {
       </header>
 
       <main className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6">
+        {/* Motivating IIT Entrance Hero Strip */}
+        <section className="rounded-2xl border border-white/40 bg-slate-950/45 px-6 py-5 text-white shadow-lg backdrop-blur-[2px]">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/40 bg-amber-400/20 px-3 py-0.5 text-[11px] font-semibold tracking-wide text-amber-200 uppercase">
+                Target IIT &middot; Daily PYQ Practice
+              </div>
+              <h2 className="mt-2 text-xl font-bold tracking-tight text-white sm:text-2xl">
+                Step Through the Gates &mdash; Master JEE Main &amp; Advanced PYQs
+              </h2>
+              <p className="mt-1 text-xs text-slate-200">
+                100 pre-built full-length mock tests with authentic NTA CBT interface and micro-concept diagnostics.
+              </p>
+            </div>
+          </div>
+        </section>
+
         {mongoMissing && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-5 text-amber-950">
             <div className="flex items-start gap-3">
@@ -410,7 +435,7 @@ export function DashboardClient() {
 
         {/* Built-In Mock Tests Section */}
         <section className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-white/60 bg-white/85 p-4 shadow-sm backdrop-blur-xs">
             <div>
               <div className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white">
                 <Layers className="h-3.5 w-3.5" />
@@ -503,7 +528,7 @@ export function DashboardClient() {
                   return (
                     <div
                       key={test._id}
-                      className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-slate-300"
+                      className="flex flex-col justify-between rounded-xl border border-white/70 bg-white/88 p-5 shadow-md backdrop-blur-xs transition hover:bg-white/95"
                     >
                       <div>
                         <div className="flex items-center justify-between gap-2">
@@ -622,7 +647,7 @@ export function DashboardClient() {
         </section>
 
         {/* Test History & Concept Tracker */}
-        <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+        <section className="rounded-xl border border-white/60 bg-white/90 p-6 shadow-lg backdrop-blur-xs">
           <div className="mb-4">
             <h2 className="text-base font-semibold text-slate-900">
               Test History &amp; Concept Tracker

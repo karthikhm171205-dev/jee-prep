@@ -722,7 +722,7 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
 
           {/* Scrollable Question Body & Options */}
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 select-text">
-            <div className="max-w-3xl space-y-4 rounded-2xl border border-white/80 bg-white/82 p-5 shadow-xl backdrop-blur-xs">
+            <div className="max-w-2xl space-y-4 rounded-2xl border border-white/75 bg-white/75 p-5 shadow-xl backdrop-blur-xs">
               <div className="text-base text-slate-900">
                 <MathText text={activeQuestion.questionText} />
               </div>
