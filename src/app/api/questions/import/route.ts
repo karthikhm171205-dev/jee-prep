@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
-import { validateQuestionPayload } from "@/lib/seed";
+import { ensureBuiltInTests, validateQuestionPayload } from "@/lib/seed";
 import { handleApiError } from "@/lib/api-error";
 import { QuestionModel } from "@/models";
 import type { SeedQuestion } from "@/data/seedQuestions";
@@ -52,6 +52,8 @@ export async function POST(req: NextRequest) {
     const inserted = await QuestionModel.insertMany(validQuestions, {
       ordered: false,
     });
+
+    await ensureBuiltInTests(true);
 
     return NextResponse.json(
       {

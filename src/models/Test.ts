@@ -3,6 +3,9 @@ import type { Subject, TestMode } from "@/types/jee";
 
 export interface ITest extends Document {
   title: string;
+  description?: string;
+  presetKey?: string;
+  isBuiltIn: boolean;
   mode: TestMode;
   durationMinutes: number;
   subjects: Subject[];
@@ -21,6 +24,9 @@ export interface ITest extends Document {
 const TestSchema = new Schema<ITest>(
   {
     title: { type: String, required: true, trim: true },
+    description: { type: String, trim: true },
+    presetKey: { type: String, unique: true, sparse: true },
+    isBuiltIn: { type: Boolean, default: false, index: true },
     mode: {
       type: String,
       enum: [

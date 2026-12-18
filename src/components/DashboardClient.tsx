@@ -1,30 +1,37 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
   ArrowRight,
+  Award,
   BookOpen,
-  CheckCircle2,
   Clock,
   Database,
   FileUp,
   Flame,
   Layers,
-  Play,
-  Sliders,
   Trash2,
+  User,
 } from "lucide-react";
 import type { Subject, TestAttemptDTO, TestMode } from "@/types/jee";
 
-interface ChapterMeta {
-  subject: Subject;
-  chapter: string;
-  count: number;
-  mainsCount: number;
-  advancedCount: number;
+interface BuiltInTest {
+  _id: string;
+  title: string;
+  description: string;
+  presetKey?: string;
+  mode: TestMode;
+  durationMinutes: number;
+  subjects: Subject[];
+  difficultyRatio: {
+    mainsPercent: number;
+    advancedPercent: number;
+  };
+  questionCount: number;
+  totalMarks: number;
 }
 
 interface HealthData {
@@ -32,16 +39,7 @@ interface HealthData {
   totalQuestions: number;
   subjectCounts: Record<Subject, number>;
   examCounts: { MAINS: number; ADVANCED: number };
-  chapters: ChapterMeta[];
 }
-
-const ALL_SUBJECTS: Subject[] = ["PHYSICS", "CHEMISTRY", "MATHEMATICS"];
-
-const SUBJECT_LABELS: Record<Subject, string> = {
-  PHYSICS: "Physics",
-  CHEMISTRY: "Chemistry",
-  MATHEMATICS: "Mathematics",
-};
 
 const MODE_LABELS: Record<TestMode, string> = {
   CUSTOM_HYBRID: "Hybrid Mix",
@@ -50,32 +48,29 @@ const MODE_LABELS: Record<TestMode, string> = {
   OFFICIAL_ADVANCED_P2: "JEE Adv Paper 2",
 };
 
+const MODE_BADGE_CLASS: Record<TestMode, string> = {
+  CUSTOM_HYBRID: "bg-indigo-50 text-indigo-700 border-indigo-200",
+  OFFICIAL_MAINS: "bg-blue-50 text-blue-700 border-blue-200",
+  OFFICIAL_ADVANCED_P1: "bg-purple-50 text-purple-700 border-purple-200",
+  OFFICIAL_ADVANCED_P2: "bg-violet-50 text-violet-700 border-violet-200",
+};
+
 export function DashboardClient() {
   const router = useRouter();
 
   const [health, setHealth] = useState<HealthData | null>(null);
+  const [builtInTests, setBuiltInTests] = useState<BuiltInTest[]>([]);
   const [attempts, setAttempts] = useState<TestAttemptDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [mongoMissing, setMongoMissing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [launchingMode, setLaunchingMode] = useState<string | null>(null);
-
-  // Custom Hybrid Test Builder state
+  const [launchingTestId, setLaunchingTestId] = useState<string | null>(null);
   const [candidateName, setCandidateName] = useState("JEE Aspirant");
-  const [selectedSubjects, setSelectedSubjects] = useState<Subject[]>([
-    "PHYSICS",
-    "CHEMISTRY",
-    "MATHEMATICS",
-  ]);
-  const [mainsPercent, setMainsPercent] = useState<number>(70);
-  const [syllabusMode, setSyllabusMode] = useState<"FULL" | "CHAPTERS">("FULL");
-  const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
-  const [questionCount, setQuestionCount] = useState<number>(30);
-  const [durationMinutes, setDurationMinutes] = useState<number>(180);
 
   const fetchDashboardData = useCallback(async () => {
-    const [healthRes, attemptsRes] = await Promise.all([
+    const [healthRes, testsRes, attemptsRes] = await Promise.all([
       fetch("/api/health", { cache: "no-store" }),
+      fetch("/api/tests", { cache: "no-store" }),
       fetch("/api/attempts", { cache: "no-store" }),
     ]);
 
@@ -84,23 +79,28 @@ export function DashboardClient() {
       healthRes.status === 503 &&
       healthJson.code === "MONGODB_NOT_CONFIGURED"
     ) {
-      return { mongoMissing: true as const, health: null, attempts: [] };
+      return {
+        mongoMissing: true as const,
+        health: null,
+        tests: [],
+        attempts: [],
+      };
     }
 
     if (!healthRes.ok) {
       throw new Error(healthJson.error || "Failed to connect to database.");
     }
 
-    let loadedAttempts: TestAttemptDTO[] = [];
-    if (attemptsRes.ok) {
-      const attemptsJson = await attemptsRes.json();
-      loadedAttempts = attemptsJson.attempts ?? [];
-    }
+    const testsJson = testsRes.ok ? await testsRes.json() : { tests: [] };
+    const attemptsJson = attemptsRes.ok
+      ? await attemptsRes.json()
+      : { attempts: [] };
 
     return {
       mongoMissing: false as const,
       health: healthJson as HealthData,
-      attempts: loadedAttempts,
+      tests: (testsJson.tests ?? []) as BuiltInTest[],
+      attempts: (attemptsJson.attempts ?? []) as TestAttemptDTO[],
     };
   }, []);
 
@@ -114,6 +114,7 @@ export function DashboardClient() {
         setMongoMissing(true);
       } else {
         setHealth(result.health);
+        setBuiltInTests(result.tests);
         setAttempts(result.attempts);
       }
     } catch (err) {
@@ -132,6 +133,7 @@ export function DashboardClient() {
           setMongoMissing(true);
         } else {
           setHealth(result.health);
+          setBuiltInTests(result.tests);
           setAttempts(result.attempts);
         }
       })
@@ -151,71 +153,29 @@ export function DashboardClient() {
     };
   }, [fetchDashboardData]);
 
-  const filteredChapters = useMemo(() => {
-    if (!health) return [];
-    return health.chapters.filter((c) => selectedSubjects.includes(c.subject));
-  }, [health, selectedSubjects]);
-
-  const toggleSubject = (subj: Subject) => {
-    setSelectedSubjects((prev) => {
-      if (prev.includes(subj)) {
-        if (prev.length === 1) return prev; // Keep at least 1 subject
-        return prev.filter((s) => s !== subj);
-      }
-      return [...prev, subj];
-    });
-  };
-
-  const toggleChapter = (chapter: string) => {
-    setSelectedChapters((prev) =>
-      prev.includes(chapter)
-        ? prev.filter((c) => c !== chapter)
-        : [...prev, chapter]
-    );
-  };
-
-  const handleLaunchTest = async (
-    mode: TestMode,
-    overrideConfig?: {
-      subjects?: Subject[];
-      mainsPercent?: number;
-      chapters?: string[];
-      questionCount?: number;
-      durationMinutes?: number;
-    }
-  ) => {
-    setLaunchingMode(mode);
+  const handleAttendTest = async (testId: string) => {
+    setLaunchingTestId(testId);
     setErrorMsg(null);
 
     try {
-      const payload = {
-        mode,
-        candidateName: candidateName.trim() || "JEE Aspirant",
-        subjects: overrideConfig?.subjects ?? selectedSubjects,
-        mainsPercent: overrideConfig?.mainsPercent ?? mainsPercent,
-        advancedPercent: 100 - (overrideConfig?.mainsPercent ?? mainsPercent),
-        chapters:
-          overrideConfig?.chapters ??
-          (syllabusMode === "CHAPTERS" ? selectedChapters : []),
-        questionCount: overrideConfig?.questionCount ?? questionCount,
-        durationMinutes: overrideConfig?.durationMinutes ?? durationMinutes,
-      };
-
       const res = await fetch("/api/tests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          testId,
+          candidateName: candidateName.trim() || "JEE Aspirant",
+        }),
       });
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error || "Unable to create test.");
+        throw new Error(data.error || "Unable to start test.");
       }
 
       router.push(`/test/${data.attemptId}`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to start test.");
-      setLaunchingMode(null);
+      setLaunchingTestId(null);
     }
   };
 
@@ -226,7 +186,7 @@ export function DashboardClient() {
         setAttempts((prev) => prev.filter((a) => a._id !== id));
       }
     } catch {
-      // Ignore transient delete errors
+      // Ignore transient errors
     }
   };
 
@@ -244,7 +204,7 @@ export function DashboardClient() {
                 JEE PYQ Mock &amp; Concept Analyzer
               </h1>
               <p className="text-xs text-slate-500">
-                Authentic NTA CBT Simulator &middot; Mains &amp; Advanced PYQs
+                Official NTA CBT Simulator &middot; Built-In PYQ Mock Tests
               </p>
             </div>
           </div>
@@ -284,12 +244,7 @@ export function DashboardClient() {
                   <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs">
                     .env.local
                   </code>{" "}
-                  as{" "}
-                  <code className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-xs">
-                    MONGODB_URI=mongodb+srv://...
-                  </code>{" "}
-                  and restart the server. Once connected, the 30 JEE Main &amp;
-                  Advanced PYQs will auto-seed automatically.
+                  and restart the server.
                 </p>
                 <button
                   onClick={loadDashboard}
@@ -308,388 +263,125 @@ export function DashboardClient() {
           </div>
         )}
 
-        {/* Track 1 & Track 2 */}
-        <section className="grid gap-6 lg:grid-cols-12">
-          {/* Track 1: Custom Hybrid Mock Test */}
-          <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-7">
-            <div className="mb-5 flex items-start justify-between gap-4">
-              <div>
-                <div className="inline-flex items-center gap-1.5 rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">
-                  <Sliders className="h-3.5 w-3.5" />
-                  Track 1 &middot; Custom Hybrid Builder
-                </div>
-                <h2 className="mt-2 text-lg font-semibold text-slate-900">
-                  Custom Hybrid Mock Test (Mains + Advanced Mix)
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Combine JEE Main &amp; Advanced PYQs with dynamic per-question
-                  NTA/IIT marking rules.
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-5">
-              {/* Candidate Name */}
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                    Candidate Name (NTA Header)
-                  </label>
-                  <input
-                    type="text"
-                    value={candidateName}
-                    onChange={(e) => setCandidateName(e.target.value)}
-                    placeholder="Enter your name"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                    Duration (Minutes)
-                  </label>
-                  <select
-                    value={durationMinutes}
-                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  >
-                    <option value={30}>30 mins (Sprint)</option>
-                    <option value={60}>60 mins (1 Hour)</option>
-                    <option value={120}>120 mins (2 Hours)</option>
-                    <option value={180}>180 mins (3 Hours Official)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Subject Multi-Select */}
-              <div>
-                <label className="mb-2 block text-xs font-medium text-slate-700">
-                  Subjects Included
-                </label>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {ALL_SUBJECTS.map((subj) => {
-                    const active = selectedSubjects.includes(subj);
-                    const count = health?.subjectCounts[subj] ?? 0;
-                    return (
-                      <button
-                        key={subj}
-                        type="button"
-                        onClick={() => toggleSubject(subj)}
-                        className={`flex flex-col items-start rounded-lg border px-3 py-2.5 text-left transition ${
-                          active
-                            ? "border-blue-600 bg-blue-50/70 text-blue-950"
-                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                        }`}
-                      >
-                        <div className="flex w-full items-center justify-between">
-                          <span className="text-sm font-medium">
-                            {SUBJECT_LABELS[subj]}
-                          </span>
-                          {active && (
-                            <CheckCircle2 className="h-4 w-4 text-blue-600" />
-                          )}
-                        </div>
-                        <span className="mt-0.5 text-[11px] text-slate-500">
-                          {count} PYQs
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Difficulty Ratio Slider */}
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
-                <div className="mb-2 flex items-center justify-between text-xs font-medium">
-                  <span className="text-blue-700">
-                    JEE Main PYQs: {mainsPercent}%
-                  </span>
-                  <span className="text-purple-700">
-                    JEE Advanced PYQs: {100 - mainsPercent}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={10}
-                  value={mainsPercent}
-                  onChange={(e) => setMainsPercent(Number(e.target.value))}
-                  className="h-2 w-full cursor-pointer accent-blue-600"
-                />
-                <div className="mt-1.5 flex justify-between text-[11px] text-slate-500">
-                  <span>100% Advanced</span>
-                  <span>70% Main / 30% Adv</span>
-                  <span>100% Main</span>
-                </div>
-              </div>
-
-              {/* Syllabus Mode & Question Count */}
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                    Syllabus Mode
-                  </label>
-                  <div className="grid grid-cols-2 rounded-lg border border-slate-300 bg-slate-100 p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setSyllabusMode("FULL")}
-                      className={`rounded-md py-1.5 text-xs font-medium transition ${
-                        syllabusMode === "FULL"
-                          ? "bg-white text-slate-900 shadow-xs"
-                          : "text-slate-600 hover:text-slate-900"
-                      }`}
-                    >
-                      Full Syllabus
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSyllabusMode("CHAPTERS")}
-                      className={`rounded-md py-1.5 text-xs font-medium transition ${
-                        syllabusMode === "CHAPTERS"
-                          ? "bg-white text-slate-900 shadow-xs"
-                          : "text-slate-600 hover:text-slate-900"
-                      }`}
-                    >
-                      Specific Chapters
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-slate-700">
-                    Target Question Count
-                  </label>
-                  <select
-                    value={questionCount}
-                    onChange={(e) => setQuestionCount(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  >
-                    <option value={9}>9 Questions (Quick Mix)</option>
-                    <option value={15}>15 Questions</option>
-                    <option value={30}>30 Questions (Full Seed Bank)</option>
-                    <option value={75}>75 Questions (If Imported)</option>
-                  </select>
-                </div>
-              </div>
-
-              {syllabusMode === "CHAPTERS" && (
-                <div className="max-h-44 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  <div className="mb-2 flex items-center justify-between text-xs text-slate-600">
-                    <span className="font-medium">
-                      Select Chapters ({selectedChapters.length} selected)
-                    </span>
-                    {selectedChapters.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedChapters([])}
-                        className="text-blue-600 hover:underline"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-                  <div className="grid gap-1.5 sm:grid-cols-2">
-                    {filteredChapters.map((item) => {
-                      const checked = selectedChapters.includes(item.chapter);
-                      return (
-                        <label
-                          key={`${item.subject}-${item.chapter}`}
-                          className="flex cursor-pointer items-center justify-between rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs hover:bg-slate-50"
-                        >
-                          <span className="flex items-center gap-2 truncate">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleChapter(item.chapter)}
-                              className="accent-blue-600"
-                            />
-                            <span className="truncate font-medium text-slate-800">
-                              {item.chapter}
-                            </span>
-                          </span>
-                          <span className="ml-2 shrink-0 text-[10px] text-slate-400">
-                            {item.subject.slice(0, 3)} &middot; {item.count}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={
-                  loading ||
-                  mongoMissing ||
-                  launchingMode !== null ||
-                  (syllabusMode === "CHAPTERS" && selectedChapters.length === 0)
-                }
-                onClick={() => handleLaunchTest("CUSTOM_HYBRID")}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Play className="h-4 w-4" />
-                {launchingMode === "CUSTOM_HYBRID"
-                  ? "Assembling Hybrid CBT..."
-                  : "Launch Custom Hybrid Mock Test"}
-              </button>
-            </div>
-          </div>
-
-          {/* Track 2: Official Pattern Full-Length Tests */}
-          <div className="flex flex-col justify-between space-y-4 lg:col-span-5">
-            <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-              <div className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+        {/* Built-In Mock Tests Section */}
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <div className="inline-flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white">
                 <Layers className="h-3.5 w-3.5" />
-                Track 2 &middot; Official NTA / IIT Patterns
+                Pre-Built PYQ Mock Tests
               </div>
-              <h2 className="mt-2 text-lg font-semibold text-slate-900">
-                Official Full-Length Presets
+              <h2 className="mt-2 text-xl font-bold tracking-tight text-slate-900">
+                Select a Mock Test to Attend
               </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                3-hour strict exam clock (`180:00`), exact section rules, and
-                official marking schemes.
+              <p className="text-xs text-slate-500">
+                All tests are pre-assembled with official NTA/IIT timing,
+                marking schemes, and concept tags. Just click{" "}
+                <strong>Attend Test</strong> to begin.
               </p>
+            </div>
 
-              <div className="mt-5 space-y-3.5">
-                {/* JEE Main Card */}
-                <div className="rounded-lg border border-slate-200 p-4 transition hover:border-blue-300">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-900">
-                        JEE Main Full Mock (B.E./B.Tech)
-                      </h3>
-                      <p className="mt-1 text-xs text-slate-500">
-                        300 Marks Pattern &middot; 20 MCQ (+4/-1) + 5 Numerical
-                        (+4/-1) per subject
-                      </p>
-                    </div>
-                    <span className="shrink-0 rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
-                      180:00
-                    </span>
-                  </div>
-                  <div className="mt-3 flex items-center justify-between">
-                    <span className="text-[11px] text-slate-500">
-                      Available pool: {health?.examCounts.MAINS ?? 0} Mains PYQs
-                    </span>
-                    <button
-                      type="button"
-                      disabled={loading || mongoMissing || launchingMode !== null}
-                      onClick={() =>
-                        handleLaunchTest("OFFICIAL_MAINS", {
-                          subjects: ALL_SUBJECTS,
-                          mainsPercent: 100,
-                          chapters: [],
-                          durationMinutes: 180,
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      {launchingMode === "OFFICIAL_MAINS"
-                        ? "Starting..."
-                        : "Start Mains"}
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* JEE Advanced Paper 1 */}
-                <div className="rounded-lg border border-slate-200 p-4 transition hover:border-purple-300">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-900">
-                        JEE Advanced &mdash; Paper 1
-                      </h3>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Single (+3/-1) &middot; Multiple (+4/+3/+2/+1/-2) &middot;
-                        Numerical (+4/0)
-                      </p>
-                    </div>
-                    <span className="shrink-0 rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
-                      180:00
-                    </span>
-                  </div>
-                  <div className="mt-3 flex items-center justify-between">
-                    <span className="text-[11px] text-slate-500">
-                      Available pool: {health?.examCounts.ADVANCED ?? 0} Adv PYQs
-                    </span>
-                    <button
-                      type="button"
-                      disabled={loading || mongoMissing || launchingMode !== null}
-                      onClick={() =>
-                        handleLaunchTest("OFFICIAL_ADVANCED_P1", {
-                          subjects: ALL_SUBJECTS,
-                          mainsPercent: 0,
-                          chapters: [],
-                          durationMinutes: 180,
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-md bg-purple-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-purple-800 disabled:opacity-50"
-                    >
-                      {launchingMode === "OFFICIAL_ADVANCED_P1"
-                        ? "Starting..."
-                        : "Start Paper 1"}
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* JEE Advanced Paper 2 */}
-                <div className="rounded-lg border border-slate-200 p-4 transition hover:border-purple-300">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-900">
-                        JEE Advanced &mdash; Paper 2
-                      </h3>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Single (+3/-1) &middot; Partial Multi-Correct &middot;
-                        Non-Negative Integer
-                      </p>
-                    </div>
-                    <span className="shrink-0 rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">
-                      180:00
-                    </span>
-                  </div>
-                  <div className="mt-3 flex items-center justify-between">
-                    <span className="text-[11px] text-slate-500">
-                      Available pool: {health?.examCounts.ADVANCED ?? 0} Adv PYQs
-                    </span>
-                    <button
-                      type="button"
-                      disabled={loading || mongoMissing || launchingMode !== null}
-                      onClick={() =>
-                        handleLaunchTest("OFFICIAL_ADVANCED_P2", {
-                          subjects: ALL_SUBJECTS,
-                          mainsPercent: 0,
-                          chapters: [],
-                          durationMinutes: 180,
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-md bg-purple-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-purple-800 disabled:opacity-50"
-                    >
-                      {launchingMode === "OFFICIAL_ADVANCED_P2"
-                        ? "Starting..."
-                        : "Start Paper 2"}
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
+            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5">
+              <User className="h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={candidateName}
+                onChange={(e) => setCandidateName(e.target.value)}
+                placeholder="Candidate Name"
+                aria-label="Candidate Name"
+                className="w-40 text-xs font-medium text-slate-800 focus:outline-none"
+              />
             </div>
           </div>
+
+          {loading ? (
+            <div className="grid gap-5 md:grid-cols-2">
+              {[1, 2, 3, 4].map((n) => (
+                <div
+                  key={n}
+                  className="h-48 animate-pulse rounded-xl border border-slate-200 bg-white p-6"
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="grid gap-5 md:grid-cols-2">
+              {builtInTests.map((test) => {
+                const isLaunching = launchingTestId === test._id;
+                return (
+                  <div
+                    key={test._id}
+                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-6 shadow-xs transition hover:border-slate-300"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`rounded-md border px-2.5 py-0.5 text-xs font-semibold ${
+                            MODE_BADGE_CLASS[test.mode]
+                          }`}
+                        >
+                          {MODE_LABELS[test.mode]}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 font-mono text-xs font-medium text-slate-700">
+                          <Clock className="h-3 w-3" />
+                          {test.durationMinutes}:00
+                        </span>
+                      </div>
+
+                      <h3 className="mt-3 text-base font-bold text-slate-900">
+                        {test.title}
+                      </h3>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                        {test.description}
+                      </p>
+                    </div>
+
+                    <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                      <div className="flex items-center gap-3 font-mono text-xs text-slate-600">
+                        <span>
+                          <strong className="text-slate-900">
+                            {test.questionCount}
+                          </strong>{" "}
+                          Questions
+                        </span>
+                        <span>&middot;</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Award className="h-3.5 w-3.5 text-slate-400" />
+                          <strong className="text-slate-900">
+                            {test.totalMarks}
+                          </strong>{" "}
+                          Marks
+                        </span>
+                        <span>&middot;</span>
+                        <span>PCM</span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={mongoMissing || launchingTestId !== null}
+                        onClick={() => handleAttendTest(test._id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {isLaunching ? "Launching CBT..." : "Attend Test"}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Test History & Concept Tracker */}
         <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Test History &amp; Concept Tracker
-              </h2>
-              <p className="text-xs text-slate-500">
-                Review scores, resume paused sessions, and jump directly to
-                weak-concept diagnostics.
-              </p>
-            </div>
+          <div className="mb-4">
+            <h2 className="text-base font-semibold text-slate-900">
+              Test History &amp; Concept Tracker
+            </h2>
+            <p className="text-xs text-slate-500">
+              Review past mock test scores, resume active sessions, and inspect
+              weak concepts.
+            </p>
           </div>
 
           {loading ? (
@@ -703,8 +395,8 @@ export function DashboardClient() {
                 No mock test attempts yet
               </p>
               <p className="mt-0.5 text-xs text-slate-500">
-                Launch a Custom Hybrid or Official Pattern test above to start
-                tracking concept accuracy.
+                Click <strong>Attend Test</strong> on any built-in mock test
+                above to start.
               </p>
             </div>
           ) : (

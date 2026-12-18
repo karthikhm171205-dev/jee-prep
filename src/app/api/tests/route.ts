@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
-import { ensureDefaultUser, ensureSeedQuestions } from "@/lib/seed";
+import {
+  ensureBuiltInTests,
+  ensureDefaultUser,
+  ensureSeedQuestions,
+} from "@/lib/seed";
 import { handleApiError } from "@/lib/api-error";
 import { getEffectiveMarkingRule } from "@/lib/scoring";
 import {
@@ -13,6 +17,13 @@ import {
 import type { QuestionDTO, Subject, TestConfigInput, TestMode } from "@/types/jee";
 
 const SUBJECT_ORDER: Subject[] = ["PHYSICS", "CHEMISTRY", "MATHEMATICS"];
+
+const PRESET_ORDER = [
+  "BUILTIN_HYBRID_70_30",
+  "BUILTIN_OFFICIAL_MAINS",
+  "BUILTIN_OFFICIAL_ADV_P1",
+  "BUILTIN_OFFICIAL_ADV_P2",
+];
 
 function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
@@ -49,7 +60,29 @@ function toQuestionDTO(q: IQuestion): QuestionDTO {
 export async function GET() {
   try {
     await connectToDatabase();
-    const tests = await TestModel.find().sort({ createdAt: -1 }).limit(20).lean();
+    await ensureSeedQuestions();
+    await ensureBuiltInTests();
+
+    const builtInDocs = await TestModel.find({ isBuiltIn: true }).lean();
+    const sorted = builtInDocs.sort((a, b) => {
+      const ia = PRESET_ORDER.indexOf(a.presetKey ?? "");
+      const ib = PRESET_ORDER.indexOf(b.presetKey ?? "");
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+
+    const tests = sorted.map((t) => ({
+      _id: String(t._id),
+      title: t.title,
+      description: t.description ?? "",
+      presetKey: t.presetKey,
+      mode: t.mode,
+      durationMinutes: t.durationMinutes,
+      subjects: t.subjects,
+      difficultyRatio: t.difficultyRatio,
+      questionCount: t.questionIds.length,
+      totalMarks: t.totalMarks,
+    }));
+
     return NextResponse.json({ tests });
   } catch (error) {
     return handleApiError(error);
@@ -62,7 +95,87 @@ export async function POST(req: NextRequest) {
     await ensureSeedQuestions();
     const user = await ensureDefaultUser();
 
-    const body = (await req.json()) as Partial<TestConfigInput>;
+    const body = (await req.json()) as Partial<TestConfigInput> & {
+      testId?: string;
+    };
+
+    const candidateName =
+      typeof body.candidateName === "string" && body.candidateName.trim()
+        ? body.candidateName.trim()
+        : user.name;
+
+    // Launch a pre-built Test directly when testId is provided
+    if (body.testId) {
+      const testDoc = await TestModel.findById(body.testId).exec();
+      if (!testDoc) {
+        return NextResponse.json(
+          { error: "Built-in test not found." },
+          { status: 404 }
+        );
+      }
+
+      const questions = await QuestionModel.find({
+        _id: { $in: testDoc.questionIds },
+      }).exec();
+      const qMap = new Map(questions.map((q) => [String(q._id), q]));
+      const orderedQuestions: typeof questions = [];
+      for (const id of testDoc.questionIds) {
+        const q = qMap.get(String(id));
+        if (q) orderedQuestions.push(q);
+      }
+
+      if (orderedQuestions.length === 0) {
+        return NextResponse.json(
+          { error: "No questions available in this test." },
+          { status: 400 }
+        );
+      }
+
+      const attemptDoc = await TestAttemptModel.create({
+        userId: user._id,
+        candidateName,
+        testId: testDoc._id,
+        testSnapshot: {
+          title: testDoc.title,
+          mode: testDoc.mode,
+          durationMinutes: testDoc.durationMinutes,
+          totalMarks: testDoc.totalMarks,
+          subjects: testDoc.subjects,
+        },
+        status: "IN_PROGRESS",
+        startedAt: new Date(),
+        timeRemainingSeconds: testDoc.durationMinutes * 60,
+        maxScore: testDoc.totalMarks,
+      });
+
+      const responseDocs = orderedQuestions.map((q, index) => ({
+        attemptId: attemptDoc._id,
+        questionId: q._id,
+        orderIndex: index,
+        subject: q.subject,
+        selectedAnswer: null,
+        ntaStatus: index === 0 ? "NOT_ANSWERED" : "NOT_VISITED",
+        timeSpentSeconds: 0,
+        isCorrect: false,
+        isPartiallyCorrect: false,
+        marksAwarded: 0,
+        telemetryCategory: "NORMAL_UNATTEMPTED",
+      }));
+
+      await QuestionResponseModel.insertMany(responseDocs);
+
+      return NextResponse.json(
+        {
+          testId: String(testDoc._id),
+          attemptId: String(attemptDoc._id),
+          questionCount: orderedQuestions.length,
+          totalMarks: testDoc.totalMarks,
+        },
+        { status: 201 }
+      );
+    }
+
+    // Fallback preset launch by mode
     const mode: TestMode = body.mode ?? "CUSTOM_HYBRID";
     const selectedSubjects: Subject[] =
       Array.isArray(body.subjects) && body.subjects.length > 0
@@ -82,10 +195,6 @@ export async function POST(req: NextRequest) {
     const advancedPercent = 100 - mainsPercent;
 
     const durationMinutes = Number(body.durationMinutes ?? 180);
-    const candidateName =
-      typeof body.candidateName === "string" && body.candidateName.trim()
-        ? body.candidateName.trim()
-        : user.name;
 
     const queryFilter: Record<string, unknown> = {
       subject: { $in: selectedSubjects },
@@ -103,29 +212,25 @@ export async function POST(req: NextRequest) {
     }
 
     const pool = await QuestionModel.find(queryFilter).exec();
-
     if (pool.length === 0) {
       return NextResponse.json(
-        {
-          error:
-            "No PYQ questions matched your selected filters. Try selecting more chapters or subjects.",
-        },
+        { error: "No PYQ questions available." },
         { status: 400 }
       );
     }
 
     let chosenQuestions: IQuestion[] = [];
-
     if (mode === "OFFICIAL_MAINS") {
       for (const subj of selectedSubjects) {
         const subjQs = pool.filter((q) => q.subject === subj);
-        const mcqs = shuffleArray(
-          subjQs.filter((q) => q.questionType === "SINGLE_CHOICE")
-        ).slice(0, 20);
-        const numericals = shuffleArray(
-          subjQs.filter((q) => q.questionType === "NUMERICAL")
-        ).slice(0, 5);
-        chosenQuestions.push(...mcqs, ...numericals);
+        chosenQuestions.push(
+          ...shuffleArray(
+            subjQs.filter((q) => q.questionType === "SINGLE_CHOICE")
+          ).slice(0, 20),
+          ...shuffleArray(
+            subjQs.filter((q) => q.questionType === "NUMERICAL")
+          ).slice(0, 5)
+        );
       }
     } else if (
       mode === "OFFICIAL_ADVANCED_P1" ||
@@ -133,66 +238,20 @@ export async function POST(req: NextRequest) {
     ) {
       for (const subj of selectedSubjects) {
         const subjQs = pool.filter((q) => q.subject === subj);
-        const singles = shuffleArray(
-          subjQs.filter((q) => q.questionType === "SINGLE_CHOICE")
-        ).slice(0, 6);
-        const multis = shuffleArray(
-          subjQs.filter((q) => q.questionType === "MULTIPLE_CHOICE")
-        ).slice(0, 6);
-        const nums = shuffleArray(
-          subjQs.filter((q) => q.questionType === "NUMERICAL")
-        ).slice(0, 6);
-        chosenQuestions.push(...singles, ...multis, ...nums);
+        chosenQuestions.push(
+          ...shuffleArray(
+            subjQs.filter((q) => q.questionType === "SINGLE_CHOICE")
+          ).slice(0, 6),
+          ...shuffleArray(
+            subjQs.filter((q) => q.questionType === "MULTIPLE_CHOICE")
+          ).slice(0, 6),
+          ...shuffleArray(
+            subjQs.filter((q) => q.questionType === "NUMERICAL")
+          ).slice(0, 6)
+        );
       }
     } else {
-      // CUSTOM_HYBRID: balance Mains vs Advanced ratio across selected subjects
-      const requestedCount = Math.min(
-        pool.length,
-        Math.max(1, Number(body.questionCount ?? pool.length))
-      );
-      const targetMains = Math.round((requestedCount * mainsPercent) / 100);
-      const targetAdv = requestedCount - targetMains;
-
-      const mainsPool = shuffleArray(pool.filter((q) => q.examType === "MAINS"));
-      const advPool = shuffleArray(
-        pool.filter((q) => q.examType === "ADVANCED")
-      );
-
-      const pickedMains = mainsPool.slice(0, targetMains);
-      const pickedAdv = advPool.slice(0, targetAdv);
-
-      const pickedIds = new Set(
-        [...pickedMains, ...pickedAdv].map((q) => String(q._id))
-      );
-
-      // Top up if one examType pool had fewer items than requested
-      const remainingPool = shuffleArray(
-        pool.filter((q) => !pickedIds.has(String(q._id)))
-      );
-      const combined = [...pickedMains, ...pickedAdv];
-      while (combined.length < requestedCount && remainingPool.length > 0) {
-        combined.push(remainingPool.shift()!);
-      }
-
-      // Order cleanly by Subject -> QuestionType
-      const typeOrder: Record<string, number> = {
-        SINGLE_CHOICE: 0,
-        MULTIPLE_CHOICE: 1,
-        NUMERICAL: 2,
-      };
-      chosenQuestions = combined.sort((a, b) => {
-        const sDiff =
-          SUBJECT_ORDER.indexOf(a.subject) - SUBJECT_ORDER.indexOf(b.subject);
-        if (sDiff !== 0) return sDiff;
-        return (typeOrder[a.questionType] ?? 0) - (typeOrder[b.questionType] ?? 0);
-      });
-    }
-
-    if (chosenQuestions.length === 0) {
-      return NextResponse.json(
-        { error: "Unable to assemble test questions from current pool." },
-        { status: 400 }
-      );
+      chosenQuestions = pool;
     }
 
     const totalMarks = chosenQuestions.reduce((acc, q) => {
@@ -200,22 +259,14 @@ export async function POST(req: NextRequest) {
       return acc + rule.marksPositive;
     }, 0);
 
-    const defaultTitle =
-      mode === "OFFICIAL_MAINS"
-        ? "JEE Main Official Pattern Mock Test"
-        : mode === "OFFICIAL_ADVANCED_P1"
-          ? "JEE Advanced Paper 1 Official Pattern Mock"
-          : mode === "OFFICIAL_ADVANCED_P2"
-            ? "JEE Advanced Paper 2 Official Pattern Mock"
-            : `Hybrid PYQ Mock (${mainsPercent}% Main / ${advancedPercent}% Adv)`;
-
     const title =
       typeof body.title === "string" && body.title.trim()
         ? body.title.trim()
-        : defaultTitle;
+        : `Hybrid PYQ Mock (${mainsPercent}% Main / ${advancedPercent}% Adv)`;
 
     const testDoc = await TestModel.create({
       title,
+      isBuiltIn: false,
       mode,
       durationMinutes,
       subjects: selectedSubjects,
