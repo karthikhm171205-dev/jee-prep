@@ -587,9 +587,16 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
   const isLowTime = timeRemainingSeconds <= 300; // last 5 mins
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-100 text-slate-900 select-none">
+    <div
+      className="relative flex h-screen flex-col overflow-hidden bg-slate-900 text-slate-900 select-none"
+      style={{
+        backgroundImage: "url('/images/iit-entrance.jpg')",
+        backgroundSize: "cover",
+        backgroundPosition: "center",
+      }}
+    >
       {/* NTA Top Header */}
-      <header className="flex shrink-0 items-center justify-between border-b border-slate-700 bg-[#1e3a5f] px-4 py-2 text-white">
+      <header className="flex shrink-0 items-center justify-between border-b border-slate-700/80 bg-[#1e3a5f]/92 px-4 py-2 text-white backdrop-blur-xs">
         <div className="flex items-center gap-3">
           <div className="rounded bg-white/15 px-2.5 py-1 text-xs font-bold tracking-wider uppercase">
             NTA CBT
@@ -642,7 +649,7 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
       </header>
 
       {/* Subject Tabs Bar */}
-      <nav className="flex shrink-0 items-center justify-between border-b border-slate-300 bg-[#2b4c7e] px-4 text-white">
+      <nav className="flex shrink-0 items-center justify-between border-b border-slate-300/80 bg-[#2b4c7e]/92 px-4 text-white backdrop-blur-xs">
         <div className="flex items-center gap-1 pt-1.5">
           {subjectsInTest.map((subj) => {
             const isActive = subj === activeSubject;
@@ -675,16 +682,16 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
         </div>
 
         <div className="hidden text-xs text-sky-100 sm:block">
-          Marking applies per question rule &middot; Auto-saved locally
+          Target IIT &middot; Marking applies per question rule &middot; Auto-saved locally
         </div>
       </nav>
 
       {/* Main Split Workspace (75% Left Question Area | 25% Right Question Palette) */}
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* LEFT PANEL: 75% width */}
-        <section className="flex min-h-0 w-full flex-col border-r border-slate-300 bg-white lg:w-3/4">
+        <section className="flex min-h-0 w-full flex-col border-r border-slate-300/80 bg-white/78 backdrop-blur-[1.5px] lg:w-3/4">
           {/* Question Sub-Header (NO PYQ Year/Shift shown during exam) */}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-5 py-2.5">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/90 bg-slate-50/90 px-5 py-2.5">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-sm font-bold text-slate-900">
                 Question No. {subjectRelativeIndex}
@@ -715,7 +722,7 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
 
           {/* Scrollable Question Body & Options */}
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 select-text">
-            <div className="max-w-4xl space-y-5">
+            <div className="max-w-4xl space-y-5 rounded-xl border border-slate-200/80 bg-white/90 p-5 shadow-xs">
               <div className="text-base text-slate-900">
                 <MathText text={activeQuestion.questionText} />
               </div>
@@ -864,7 +871,7 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
           </div>
 
           {/* NTA Bottom Action Bar */}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-300 bg-slate-100 px-5 py-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-300/90 bg-slate-100/92 px-5 py-3 backdrop-blur-xs">
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
@@ -901,9 +908,9 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
         </section>
 
         {/* RIGHT PANEL: 25% width Question Palette */}
-        <aside className="flex min-h-0 w-full flex-col bg-[#eef4fb] lg:w-1/4">
+        <aside className="flex min-h-0 w-full flex-col bg-[#eef4fb]/82 backdrop-blur-[1.5px] lg:w-1/4">
           {/* Live Status Counters Legend */}
-          <div className="shrink-0 border-b border-slate-300 bg-white p-3.5">
+          <div className="shrink-0 border-b border-slate-300/90 bg-white/92 p-3.5">
             <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-600">
               {SUBJECT_LABELS[activeSubject]} Status Summary
             </div>
@@ -983,7 +990,7 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
           </div>
 
           {/* Overall Attempt Footer */}
-          <div className="shrink-0 border-t border-slate-300 bg-white px-3.5 py-2.5 text-[11px] text-slate-600">
+          <div className="shrink-0 border-t border-slate-300/90 bg-white/92 px-3.5 py-2.5 text-[11px] text-slate-600">
             <div className="flex justify-between">
               <span>Total Attempted (Evaluated):</span>
               <strong className="text-slate-900">
