@@ -689,9 +689,9 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
       {/* Main Split Workspace (75% Left Question Area | 25% Right Question Palette) */}
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* LEFT PANEL: 75% width */}
-        <section className="flex min-h-0 w-full flex-col border-r border-slate-300/80 bg-white/78 backdrop-blur-[1.5px] lg:w-3/4">
+        <section className="flex min-h-0 w-full flex-col border-r border-white/30 bg-slate-950/10 lg:w-3/4">
           {/* Question Sub-Header (NO PYQ Year/Shift shown during exam) */}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/90 bg-slate-50/90 px-5 py-2.5">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/88 px-5 py-2.5 backdrop-blur-xs">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-sm font-bold text-slate-900">
                 Question No. {subjectRelativeIndex}
@@ -721,8 +721,8 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
           </div>
 
           {/* Scrollable Question Body & Options */}
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 select-text">
-            <div className="max-w-4xl space-y-5 rounded-xl border border-slate-200/80 bg-white/90 p-5 shadow-xs">
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 select-text">
+            <div className="max-w-3xl space-y-4 rounded-2xl border border-white/80 bg-white/82 p-5 shadow-xl backdrop-blur-xs">
               <div className="text-base text-slate-900">
                 <MathText text={activeQuestion.questionText} />
               </div>
@@ -908,9 +908,9 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
         </section>
 
         {/* RIGHT PANEL: 25% width Question Palette */}
-        <aside className="flex min-h-0 w-full flex-col bg-[#eef4fb]/82 backdrop-blur-[1.5px] lg:w-1/4">
+        <aside className="flex min-h-0 w-full flex-col bg-slate-950/15 lg:w-1/4">
           {/* Live Status Counters Legend */}
-          <div className="shrink-0 border-b border-slate-300/90 bg-white/92 p-3.5">
+          <div className="shrink-0 border-b border-slate-300/80 bg-white/88 p-3.5 backdrop-blur-xs">
             <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-600">
               {SUBJECT_LABELS[activeSubject]} Status Summary
             </div>
@@ -990,7 +990,7 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
           </div>
 
           {/* Overall Attempt Footer */}
-          <div className="shrink-0 border-t border-slate-300/90 bg-white/92 px-3.5 py-2.5 text-[11px] text-slate-600">
+          <div className="shrink-0 border-t border-slate-300/80 bg-white/90 px-3.5 py-2.5 text-[11px] text-slate-700 backdrop-blur-xs">
             <div className="flex justify-between">
               <span>Total Attempted (Evaluated):</span>
               <strong className="text-slate-900">
