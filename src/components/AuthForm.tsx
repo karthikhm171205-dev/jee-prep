@@ -286,6 +286,15 @@ export function AuthForm({ mode }: AuthFormProps) {
               </>
             )}
           </p>
+
+          <div className="mt-4 border-t border-slate-100 pt-4 text-center">
+            <Link
+              href="/admin"
+              className="text-[11px] font-medium text-slate-400 hover:text-slate-700"
+            >
+              Administrator Panel &rarr;
+            </Link>
+          </div>
         </div>
       </main>
     </div>

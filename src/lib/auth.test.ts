@@ -22,6 +22,7 @@ describe("Auth Password Hashing & Session Tokens", () => {
       email: "karthik@example.com",
       avatarInitials: computeInitials("Karthik Sharma"),
       targetExam: "BOTH" as const,
+      role: "USER" as const,
     };
     expect(user.avatarInitials).toBe("KS");
 
@@ -31,5 +32,8 @@ describe("Auth Password Hashing & Session Tokens", () => {
 
     const tampered = token.slice(0, -3) + "xxx";
     expect(verifySessionToken(tampered)).toBeNull();
+
+    const adminToken = createSessionToken({ ...user, role: "ADMIN" });
+    expect(verifySessionToken(adminToken)?.role).toBe("ADMIN");
   });
 });

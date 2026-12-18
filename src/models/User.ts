@@ -6,6 +6,9 @@ export interface IUser extends Document {
   passwordHash?: string;
   avatarInitials: string;
   targetExam: "MAINS" | "ADVANCED" | "BOTH";
+  role: "USER" | "ADMIN";
+  isActive: boolean;
+  notes?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -27,6 +30,14 @@ const UserSchema = new Schema<IUser>(
       enum: ["MAINS", "ADVANCED", "BOTH"],
       default: "BOTH",
     },
+    role: {
+      type: String,
+      enum: ["USER", "ADMIN"],
+      default: "USER",
+      index: true,
+    },
+    isActive: { type: Boolean, default: true },
+    notes: { type: String, trim: true, default: "" },
   },
   { timestamps: true }
 );

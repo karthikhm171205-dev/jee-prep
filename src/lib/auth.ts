@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
 
 export const SESSION_COOKIE_NAME = "jee_prep_session";
+export const ADMIN_COOKIE_NAME = "jee_prep_admin_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
 export interface SessionUser {
@@ -11,6 +12,7 @@ export interface SessionUser {
   email: string;
   avatarInitials: string;
   targetExam: "MAINS" | "ADVANCED" | "BOTH";
+  role?: "USER" | "ADMIN";
 }
 
 interface SessionPayload extends SessionUser {
@@ -103,6 +105,7 @@ export function verifySessionToken(token: string): SessionUser | null {
       email: parsed.email,
       avatarInitials: parsed.avatarInitials,
       targetExam: parsed.targetExam,
+      role: parsed.role ?? "USER",
     };
   } catch {
     return null;
@@ -115,6 +118,19 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     const raw = cookieStore.get(SESSION_COOKIE_NAME)?.value;
     if (!raw) return null;
     return verifySessionToken(raw);
+  } catch {
+    return null;
+  }
+}
+
+export async function getAdminSession(): Promise<SessionUser | null> {
+  try {
+    const cookieStore = await cookies();
+    const raw = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
+    if (!raw) return null;
+    const parsed = verifySessionToken(raw);
+    if (!parsed || parsed.role !== "ADMIN") return null;
+    return parsed;
   } catch {
     return null;
   }
@@ -133,6 +149,26 @@ export function attachSessionCookie(res: NextResponse, user: SessionUser) {
 
 export function clearSessionCookie(res: NextResponse) {
   res.cookies.set(SESSION_COOKIE_NAME, "", {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
+}
+
+export function attachAdminCookie(res: NextResponse, admin: SessionUser) {
+  const token = createSessionToken({ ...admin, role: "ADMIN" });
+  res.cookies.set(ADMIN_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: SESSION_TTL_SECONDS,
+    secure: process.env.NODE_ENV === "production",
+  });
+}
+
+export function clearAdminCookie(res: NextResponse) {
+  res.cookies.set(ADMIN_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
     path: "/",

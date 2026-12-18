@@ -42,12 +42,23 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (userDoc.isActive === false) {
+      return NextResponse.json(
+        {
+          error:
+            "This account has been deactivated. Please contact the administrator.",
+        },
+        { status: 403 }
+      );
+    }
+
     const sessionUser: SessionUser = {
       userId: String(userDoc._id),
       name: userDoc.name,
       email: userDoc.email,
       avatarInitials: userDoc.avatarInitials,
       targetExam: userDoc.targetExam,
+      role: userDoc.role ?? "USER",
     };
 
     const res = NextResponse.json({ user: sessionUser }, { status: 200 });

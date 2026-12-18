@@ -1,4 +1,5 @@
 import { SEED_QUESTIONS, type SeedQuestion } from "@/data/seedQuestions";
+import { computeInitials, hashPassword } from "@/lib/auth";
 import { getEffectiveMarkingRule } from "@/lib/scoring";
 import { QuestionModel, TestModel, UserModel, type IQuestion } from "@/models";
 import type { QuestionDTO, Subject, TestMode } from "@/types/jee";
@@ -284,6 +285,39 @@ export async function ensureBuiltInTests(forceRefresh = false) {
   });
 
   return global.builtInTestsPromise;
+}
+
+export async function ensureAdminUser() {
+  const existingAdmin = await UserModel.findOne({ role: "ADMIN" }).lean();
+  if (existingAdmin) return existingAdmin;
+
+  const adminEmail = (
+    process.env.ADMIN_EMAIL?.trim() || "admin@jeeprep.local"
+  ).toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD?.trim() || "Admin@12345";
+  const adminName = "System Administrator";
+
+  const existingByEmail = await UserModel.findOne({ email: adminEmail });
+  if (existingByEmail) {
+    existingByEmail.role = "ADMIN";
+    existingByEmail.isActive = true;
+    if (!existingByEmail.passwordHash) {
+      existingByEmail.passwordHash = hashPassword(adminPassword);
+    }
+    await existingByEmail.save();
+    return existingByEmail;
+  }
+
+  return await UserModel.create({
+    name: adminName,
+    email: adminEmail,
+    passwordHash: hashPassword(adminPassword),
+    avatarInitials: computeInitials(adminName),
+    targetExam: "BOTH",
+    role: "ADMIN",
+    isActive: true,
+    notes: "Primary platform administrator",
+  });
 }
 
 export async function ensureDefaultUser() {
