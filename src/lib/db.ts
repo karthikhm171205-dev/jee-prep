@@ -1,3 +1,4 @@
+import dns from "node:dns";
 import mongoose from "mongoose";
 
 export class MongoConfigError extends Error {
@@ -28,6 +29,29 @@ if (!global.mongooseCache) {
   global.mongooseCache = cached;
 }
 
+async function connectWithDnsFallback(uri: string): Promise<typeof mongoose> {
+  try {
+    return await mongoose.connect(uri, {
+      bufferCommands: false,
+      maxPoolSize: 10,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (
+      uri.startsWith("mongodb+srv://") &&
+      (msg.includes("querySrv") || msg.includes("ECONNREFUSED"))
+    ) {
+      // Fallback to public DNS resolvers when local OS/router DNS blocks SRV lookups
+      dns.setServers(["8.8.8.8", "1.1.1.1"]);
+      return await mongoose.connect(uri, {
+        bufferCommands: false,
+        maxPoolSize: 10,
+      });
+    }
+    throw err;
+  }
+}
+
 export async function connectToDatabase(): Promise<typeof mongoose> {
   const uri = process.env.MONGODB_URI?.trim();
 
@@ -40,12 +64,7 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
   }
 
   if (!cached.promise) {
-    cached.promise = mongoose
-      .connect(uri, {
-        bufferCommands: false,
-        maxPoolSize: 10,
-      })
-      .then((mongooseInstance) => mongooseInstance);
+    cached.promise = connectWithDnsFallback(uri);
   }
 
   try {
