@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -106,12 +106,18 @@ function formatAnswerDisplay(val: unknown): string {
   return String(val);
 }
 
+const emptySubscribe = () => () => {};
+
 export function AnalysisDashboard({ attemptId }: AnalysisDashboardProps) {
   const [attempt, setAttempt] = useState<TestAttemptDTO | null>(null);
   const [responses, setResponses] = useState<QuestionResponseDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
 
   // Filters for Question Review
   const [subjectFilter, setSubjectFilter] = useState<"ALL" | Subject>("ALL");
@@ -126,13 +132,8 @@ export function AnalysisDashboard({ attemptId }: AnalysisDashboardProps) {
   >({});
 
   useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
     let cancelled = false;
     async function load() {
-      setLoading(true);
       try {
         const res = await fetch(`/api/attempts/${attemptId}`, {
           cache: "no-store",

@@ -59,8 +59,24 @@ export default function ImportPyqsPage() {
   }, [subjectFilter, examFilter]);
 
   useEffect(() => {
-    loadQuestions();
-  }, [loadQuestions]);
+    let cancelled = false;
+    const params = new URLSearchParams();
+    if (subjectFilter !== "ALL") params.set("subject", subjectFilter);
+    if (examFilter !== "ALL") params.set("examType", examFilter);
+
+    fetch(`/api/questions?${params.toString()}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data) {
+          setQuestions(data.questions ?? []);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [subjectFilter, examFilter]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

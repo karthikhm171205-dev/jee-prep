@@ -73,44 +73,83 @@ export function DashboardClient() {
   const [questionCount, setQuestionCount] = useState<number>(30);
   const [durationMinutes, setDurationMinutes] = useState<number>(180);
 
+  const fetchDashboardData = useCallback(async () => {
+    const [healthRes, attemptsRes] = await Promise.all([
+      fetch("/api/health", { cache: "no-store" }),
+      fetch("/api/attempts", { cache: "no-store" }),
+    ]);
+
+    const healthJson = await healthRes.json();
+    if (
+      healthRes.status === 503 &&
+      healthJson.code === "MONGODB_NOT_CONFIGURED"
+    ) {
+      return { mongoMissing: true as const, health: null, attempts: [] };
+    }
+
+    if (!healthRes.ok) {
+      throw new Error(healthJson.error || "Failed to connect to database.");
+    }
+
+    let loadedAttempts: TestAttemptDTO[] = [];
+    if (attemptsRes.ok) {
+      const attemptsJson = await attemptsRes.json();
+      loadedAttempts = attemptsJson.attempts ?? [];
+    }
+
+    return {
+      mongoMissing: false as const,
+      health: healthJson as HealthData,
+      attempts: loadedAttempts,
+    };
+  }, []);
+
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     setMongoMissing(false);
-
     try {
-      const [healthRes, attemptsRes] = await Promise.all([
-        fetch("/api/health", { cache: "no-store" }),
-        fetch("/api/attempts", { cache: "no-store" }),
-      ]);
-
-      const healthJson = await healthRes.json();
-      if (healthRes.status === 503 && healthJson.code === "MONGODB_NOT_CONFIGURED") {
+      const result = await fetchDashboardData();
+      if (result.mongoMissing) {
         setMongoMissing(true);
-        setLoading(false);
-        return;
-      }
-
-      if (!healthRes.ok) {
-        throw new Error(healthJson.error || "Failed to connect to database.");
-      }
-
-      setHealth(healthJson as HealthData);
-
-      if (attemptsRes.ok) {
-        const attemptsJson = await attemptsRes.json();
-        setAttempts(attemptsJson.attempts ?? []);
+      } else {
+        setHealth(result.health);
+        setAttempts(result.attempts);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to load data.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchDashboardData]);
 
   useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
+    let cancelled = false;
+    fetchDashboardData()
+      .then((result) => {
+        if (cancelled) return;
+        if (result.mongoMissing) {
+          setMongoMissing(true);
+        } else {
+          setHealth(result.health);
+          setAttempts(result.attempts);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(
+            err instanceof Error ? err.message : "Failed to load data."
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchDashboardData]);
 
   const filteredChapters = useMemo(() => {
     if (!health) return [];
