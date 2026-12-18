@@ -44,20 +44,6 @@ function deterministicShuffle<T>(items: T[], seedInput: number): T[] {
   return arr;
 }
 
-function orderBySubjectAndType(qs: IQuestion[]): IQuestion[] {
-  const typeOrder: Record<string, number> = {
-    SINGLE_CHOICE: 0,
-    MULTIPLE_CHOICE: 1,
-    NUMERICAL: 2,
-  };
-  return [...qs].sort((a, b) => {
-    const sDiff =
-      SUBJECT_ORDER.indexOf(a.subject) - SUBJECT_ORDER.indexOf(b.subject);
-    if (sDiff !== 0) return sDiff;
-    return (typeOrder[a.questionType] ?? 0) - (typeOrder[b.questionType] ?? 0);
-  });
-}
-
 function computeTotalMarks(qs: IQuestion[], mode: TestMode): number {
   return qs.reduce((acc, q) => {
     const rule = getEffectiveMarkingRule(questionToDto(q), mode);
@@ -122,39 +108,48 @@ export function generate100BuiltInPresets(
     });
   }
 
-  // 2) 25 Hybrid (JEE Main + JEE Advanced Mix) Mock Tests (BUILTIN_HYBRID_01 .. BUILTIN_HYBRID_25)
-  const hybridRatios = [
-    [70, 30],
-    [60, 40],
-    [80, 20],
-    [50, 50],
-    [70, 30],
-  ];
+  // 2) 25 Hybrid (JEE Main + JEE Advanced Mix) Mock Tests (75 Qs, 300 Marks)
   for (let i = 1; i <= 25; i++) {
     const num = String(i).padStart(2, "0");
-    const [mainsPct, advPct] = hybridRatios[(i - 1) % hybridRatios.length];
     const theme = FOCUS_THEMES[(i - 1) % FOCUS_THEMES.length];
 
-    const targetTotal = Math.min(allQuestions.length, 20 + (i % 3 === 0 ? 10 : 0));
-    const targetMains = Math.round((targetTotal * mainsPct) / 100);
-    const targetAdv = targetTotal - targetMains;
+    // 18 Mains (14 Single + 4 Numerical) + 7 Advanced (4 Multi + 3 Numerical) per subject
+    // = 25 per subject = 75 Questions, 300 Marks exact (72% Main / 28% Adv)
+    const picked: IQuestion[] = [];
+    for (const subj of SUBJECT_ORDER) {
+      const subjMains = deterministicShuffle(
+        mainsPool.filter((q) => q.subject === subj),
+        2000 + i * 47 + subj.length
+      );
+      const subjAdv = deterministicShuffle(
+        advPool.filter((q) => q.subject === subj),
+        3000 + i * 53 + subj.length
+      );
 
-    const shuffledMains = deterministicShuffle(mainsPool, 2000 + i * 47);
-    const shuffledAdv = deterministicShuffle(advPool, 3000 + i * 53);
+      const mSingles = subjMains
+        .filter((q) => q.questionType === "SINGLE_CHOICE")
+        .slice(0, 14);
+      const mNums = subjMains
+        .filter((q) => q.questionType === "NUMERICAL")
+        .slice(0, 4);
+      const aMultis = subjAdv
+        .filter((q) => q.questionType === "MULTIPLE_CHOICE")
+        .slice(0, 4);
+      const aNums = subjAdv
+        .filter((q) => q.questionType === "NUMERICAL")
+        .slice(0, 3);
 
-    const picked = orderBySubjectAndType([
-      ...shuffledMains.slice(0, targetMains),
-      ...shuffledAdv.slice(0, targetAdv),
-    ]);
+      picked.push(...mSingles, ...mNums, ...aMultis, ...aNums);
+    }
 
     presets.push({
       presetKey: `BUILTIN_HYBRID_${num}`,
-      title: `Hybrid PYQ Mock #${i} (${mainsPct}% Main + ${advPct}% Adv) — ${theme}`,
+      title: `Hybrid PYQ Mock #${i} (72% Main + 28% Adv) — ${theme}`,
       description:
-        "Combined JEE Main & JEE Advanced PYQ paper applying dynamic NTA/IIT per-question marking and partial scoring.",
+        "75-question / 300-mark hybrid paper mixing 54 JEE Main PYQs (+4/-1) and 21 JEE Advanced Multiple/Numerical PYQs (+4 partial/0).",
       mode: "CUSTOM_HYBRID",
-      mainsPercent: mainsPct,
-      advancedPercent: advPct,
+      mainsPercent: 72,
+      advancedPercent: 28,
       questions: picked,
     });
   }
@@ -208,7 +203,15 @@ export function generate100BuiltInPresets(
 
 export async function ensureBuiltInTests(forceRefresh = false) {
   const existingCount = await TestModel.countDocuments({ isBuiltIn: true });
-  if (existingCount >= 100 && !forceRefresh) {
+  const hasStaleMains =
+    existingCount > 0 &&
+    (await TestModel.exists({
+      isBuiltIn: true,
+      mode: "OFFICIAL_MAINS",
+      $expr: { $lt: [{ $size: "$questionIds" }, 75] },
+    }));
+
+  if (existingCount >= 100 && !hasStaleMains && !forceRefresh) {
     return;
   }
 
@@ -283,15 +286,25 @@ export async function ensureSeedQuestions(): Promise<{
   totalQuestions: number;
 }> {
   const count = await QuestionModel.countDocuments();
-  if (count > 0) {
+  if (count >= SEED_QUESTIONS.length) {
     await ensureBuiltInTests();
     return { seeded: false, totalQuestions: count };
   }
 
-  await QuestionModel.insertMany(SEED_QUESTIONS);
+  const existing = await QuestionModel.find({}, { questionText: 1 }).lean();
+  const existingSet = new Set(existing.map((q) => q.questionText));
+  const missing = SEED_QUESTIONS.filter(
+    (q) => !existingSet.has(q.questionText)
+  );
+
+  if (missing.length > 0) {
+    await QuestionModel.insertMany(missing);
+  }
   await ensureDefaultUser();
   await ensureBuiltInTests(true);
-  return { seeded: true, totalQuestions: SEED_QUESTIONS.length };
+
+  const updatedCount = await QuestionModel.countDocuments();
+  return { seeded: missing.length > 0, totalQuestions: updatedCount };
 }
 
 export function validateQuestionPayload(

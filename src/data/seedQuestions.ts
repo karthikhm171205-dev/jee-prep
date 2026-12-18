@@ -26,7 +26,11 @@ export interface SeedQuestion {
   paperSection?: string;
 }
 
-export const SEED_QUESTIONS: SeedQuestion[] = [
+import { EXTRA_PHYSICS_PYQS } from "./extraPhysicsPyqs";
+import { EXTRA_CHEMISTRY_PYQS } from "./extraChemistryPyqs";
+import { EXTRA_MATH_PYQS } from "./extraMathPyqs";
+
+export const BASE_SEED_QUESTIONS: SeedQuestion[] = [
   // ==================== PHYSICS (10) ====================
   {
     examType: "MAINS",
@@ -752,4 +756,11 @@ export const SEED_QUESTIONS: SeedQuestion[] = [
     difficulty: "EASY",
     paperSection: "Section 1",
   },
+];
+
+export const SEED_QUESTIONS: SeedQuestion[] = [
+  ...BASE_SEED_QUESTIONS,
+  ...EXTRA_PHYSICS_PYQS,
+  ...EXTRA_CHEMISTRY_PYQS,
+  ...EXTRA_MATH_PYQS,
 ];
