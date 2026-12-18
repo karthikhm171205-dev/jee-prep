@@ -13,6 +13,7 @@ import {
   Filter,
   Flame,
   Gauge,
+  Sparkles,
   Target,
   Timer,
   XCircle,
@@ -32,6 +33,7 @@ import {
   YAxis,
 } from "recharts";
 import { MathText } from "@/components/MathText";
+import { AiTutorDrawer } from "@/components/AiTutorDrawer";
 import type {
   ExamType,
   QuestionResponseDTO,
@@ -130,6 +132,8 @@ export function AnalysisDashboard({ attemptId }: AnalysisDashboardProps) {
   const [expandedSolutions, setExpandedSolutions] = useState<
     Record<string, boolean>
   >({});
+  const [tutorResponse, setTutorResponse] =
+    useState<QuestionResponseDTO | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -457,7 +461,7 @@ export function AnalysisDashboard({ attemptId }: AnalysisDashboardProps) {
                     </p>
                   </div>
 
-                  <div className="mt-3 border-t border-slate-200 pt-2.5 text-xs text-slate-700">
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-200 pt-2.5 text-xs text-slate-700">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono">
                       <span>
                         <strong>
@@ -474,6 +478,26 @@ export function AnalysisDashboard({ attemptId }: AnalysisDashboardProps) {
                         avg {wc.avgTimeSeconds}s
                       </span>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const match =
+                          responses.find(
+                            (r) =>
+                              r.question?.microConcept === wc.microConcept &&
+                              !r.isCorrect
+                          ) ??
+                          responses.find(
+                            (r) => r.question?.microConcept === wc.microConcept
+                          );
+                        if (match) setTutorResponse(match);
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      Ask AI
+                    </button>
                   </div>
                 </div>
               ))}
@@ -874,27 +898,38 @@ export function AnalysisDashboard({ attemptId }: AnalysisDashboardProps) {
                       </span>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedSolutions((prev) => ({
-                          ...prev,
-                          [r._id]: !prev[r._id],
-                        }))
-                      }
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
-                    >
-                      {isExpanded ? (
-                        <>
-                          Hide Solution <ChevronUp className="h-3.5 w-3.5" />
-                        </>
-                      ) : (
-                        <>
-                          Step-by-Step Solution{" "}
-                          <ChevronDown className="h-3.5 w-3.5" />
-                        </>
-                      )}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setTutorResponse(r)}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1 font-semibold text-white transition hover:bg-indigo-700"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Ask AI Tutor
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedSolutions((prev) => ({
+                            ...prev,
+                            [r._id]: !prev[r._id],
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        {isExpanded ? (
+                          <>
+                            Hide Solution <ChevronUp className="h-3.5 w-3.5" />
+                          </>
+                        ) : (
+                          <>
+                            Step-by-Step Solution{" "}
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   {isExpanded && q.solution && (
@@ -911,6 +946,12 @@ export function AnalysisDashboard({ attemptId }: AnalysisDashboardProps) {
           </div>
         </section>
       </main>
+
+      <AiTutorDrawer
+        attemptId={attemptId}
+        targetResponse={tutorResponse}
+        onClose={() => setTutorResponse(null)}
+      />
     </div>
   );
 }
