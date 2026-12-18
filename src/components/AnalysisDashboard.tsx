@@ -246,6 +246,12 @@ export function AnalysisDashboard({ attemptId }: AnalysisDashboardProps) {
         </p>
         <div className="flex gap-2">
           <Link
+            href={`/login?next=/analysis/${attemptId}`}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white"
+          >
+            Sign In
+          </Link>
+          <Link
             href={`/test/${attemptId}`}
             className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white"
           >

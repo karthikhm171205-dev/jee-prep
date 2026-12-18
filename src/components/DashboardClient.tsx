@@ -13,11 +13,21 @@ import {
   FileUp,
   Flame,
   Layers,
+  LogIn,
+  LogOut,
   Search,
   Trash2,
-  User,
+  UserPlus,
 } from "lucide-react";
 import type { Subject, TestAttemptDTO, TestMode } from "@/types/jee";
+
+interface SessionUserDTO {
+  userId: string;
+  name: string;
+  email: string;
+  avatarInitials: string;
+  targetExam: "MAINS" | "ADVANCED" | "BOTH";
+}
 
 interface BuiltInTest {
   _id: string;
@@ -63,6 +73,7 @@ const PAGE_SIZE = 20;
 export function DashboardClient() {
   const router = useRouter();
 
+  const [currentUser, setCurrentUser] = useState<SessionUserDTO | null>(null);
   const [health, setHealth] = useState<HealthData | null>(null);
   const [builtInTests, setBuiltInTests] = useState<BuiltInTest[]>([]);
   const [attempts, setAttempts] = useState<TestAttemptDTO[]>([]);
@@ -70,19 +81,20 @@ export function DashboardClient() {
   const [mongoMissing, setMongoMissing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [launchingTestId, setLaunchingTestId] = useState<string | null>(null);
-  const [candidateName, setCandidateName] = useState("JEE Aspirant");
 
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
 
   const fetchDashboardData = useCallback(async () => {
-    const [healthRes, testsRes, attemptsRes] = await Promise.all([
+    const [meRes, healthRes, testsRes, attemptsRes] = await Promise.all([
+      fetch("/api/auth/me", { cache: "no-store" }),
       fetch("/api/health", { cache: "no-store" }),
       fetch("/api/tests", { cache: "no-store" }),
       fetch("/api/attempts", { cache: "no-store" }),
     ]);
 
+    const meJson = meRes.ok ? await meRes.json() : { user: null };
     const healthJson = await healthRes.json();
     if (
       healthRes.status === 503 &&
@@ -90,6 +102,7 @@ export function DashboardClient() {
     ) {
       return {
         mongoMissing: true as const,
+        user: (meJson.user ?? null) as SessionUserDTO | null,
         health: null,
         tests: [],
         attempts: [],
@@ -107,6 +120,7 @@ export function DashboardClient() {
 
     return {
       mongoMissing: false as const,
+      user: (meJson.user ?? null) as SessionUserDTO | null,
       health: healthJson as HealthData,
       tests: (testsJson.tests ?? []) as BuiltInTest[],
       attempts: (attemptsJson.attempts ?? []) as TestAttemptDTO[],
@@ -119,6 +133,7 @@ export function DashboardClient() {
     setMongoMissing(false);
     try {
       const result = await fetchDashboardData();
+      setCurrentUser(result.user);
       if (result.mongoMissing) {
         setMongoMissing(true);
       } else {
@@ -144,6 +159,7 @@ export function DashboardClient() {
     fetchDashboardData()
       .then((result) => {
         if (cancelled) return;
+        setCurrentUser(result.user);
         if (result.mongoMissing) {
           setMongoMissing(true);
         } else {
@@ -222,6 +238,11 @@ export function DashboardClient() {
   }, [filteredTests, safePage]);
 
   const handleAttendTest = async (testId: string) => {
+    if (!currentUser) {
+      router.push("/login?next=/");
+      return;
+    }
+
     setLaunchingTestId(testId);
     setErrorMsg(null);
 
@@ -229,13 +250,14 @@ export function DashboardClient() {
       const res = await fetch("/api/tests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          testId,
-          candidateName: candidateName.trim() || "JEE Aspirant",
-        }),
+        body: JSON.stringify({ testId }),
       });
 
       const data = await res.json();
+      if (res.status === 401) {
+        router.push("/login?next=/");
+        return;
+      }
       if (!res.ok) {
         throw new Error(data.error || "Unable to start test.");
       }
@@ -245,6 +267,13 @@ export function DashboardClient() {
       setErrorMsg(err instanceof Error ? err.message : "Failed to start test.");
       setLaunchingTestId(null);
     }
+  };
+
+  const handleLogout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setCurrentUser(null);
+    setAttempts([]);
+    router.refresh();
   };
 
   const handleDeleteAttempt = async (id: string) => {
@@ -262,7 +291,7 @@ export function DashboardClient() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Minimalist Top Bar */}
       <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-sm font-bold text-white">
               JEE
@@ -278,9 +307,9 @@ export function DashboardClient() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             {health && (
-              <div className="hidden items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 sm:flex">
+              <div className="hidden items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 md:flex">
                 <Database className="h-3.5 w-3.5" />
                 <span>
                   {health.totalQuestions} PYQs ({health.examCounts.MAINS} Main /{" "}
@@ -288,6 +317,7 @@ export function DashboardClient() {
                 </span>
               </div>
             )}
+
             <Link
               href="/import"
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100"
@@ -295,6 +325,52 @@ export function DashboardClient() {
               <FileUp className="h-3.5 w-3.5" />
               PYQ Bank &amp; Import
             </Link>
+
+            {currentUser ? (
+              <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 py-1 pr-1.5 pl-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-[10px] font-bold text-white">
+                  {currentUser.avatarInitials}
+                </span>
+                <div className="text-left leading-tight">
+                  <div className="text-xs font-semibold text-slate-900">
+                    {currentUser.name}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {currentUser.targetExam === "BOTH"
+                      ? "Main + Adv"
+                      : currentUser.targetExam === "MAINS"
+                        ? "JEE Main"
+                        : "JEE Adv"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="Sign out"
+                  className="ml-1 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                >
+                  <LogOut className="h-3 w-3" />
+                  Sign Out
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/login"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  Sign In
+                </Link>
+                <Link
+                  href="/register"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Create Account
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       </header>
@@ -349,20 +425,6 @@ export function DashboardClient() {
                 marking schemes, and concept tags. Click{" "}
                 <strong>Attend Test</strong> to begin immediately.
               </p>
-            </div>
-
-            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5">
-              <User className="h-4 w-4 text-slate-400" />
-              <input
-                id="candidate-name"
-                name="candidateName"
-                type="text"
-                value={candidateName}
-                onChange={(e) => setCandidateName(e.target.value)}
-                placeholder="Candidate Name"
-                aria-label="Candidate Name"
-                className="w-40 text-xs font-medium text-slate-800 focus:outline-none"
-              />
             </div>
           </div>
 
@@ -492,7 +554,11 @@ export function DashboardClient() {
                           onClick={() => handleAttendTest(test._id)}
                           className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {isLaunching ? "Launching CBT..." : "Attend Test"}
+                          {isLaunching
+                            ? "Launching CBT..."
+                            : currentUser
+                              ? "Attend Test"
+                              : "Sign In to Attend"}
                           <ArrowRight className="h-3.5 w-3.5" />
                         </button>
                       </div>
@@ -562,14 +628,40 @@ export function DashboardClient() {
               Test History &amp; Concept Tracker
             </h2>
             <p className="text-xs text-slate-500">
-              Review past mock test scores, resume active sessions, and inspect
-              weak concepts.
+              {currentUser
+                ? `Personal attempt history and weak-concept tracker for ${currentUser.name}.`
+                : "Sign in or create an account to save your mock test attempts and track weak concepts."}
             </p>
           </div>
 
           {loading ? (
             <div className="py-10 text-center text-sm text-slate-500">
               Loading test history from MongoDB Atlas...
+            </div>
+          ) : !currentUser ? (
+            <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 py-10 text-center">
+              <LogIn className="mx-auto h-7 w-7 text-slate-400" />
+              <p className="mt-2 text-sm font-medium text-slate-700">
+                Sign in to view your personal test history
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Each student account has isolated mock test scores, timers, and
+                concept analytics.
+              </p>
+              <div className="mt-4 flex items-center justify-center gap-2.5">
+                <Link
+                  href="/login"
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  href="/register"
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  Create Account
+                </Link>
+              </div>
             </div>
           ) : attempts.length === 0 ? (
             <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 py-10 text-center">

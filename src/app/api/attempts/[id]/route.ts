@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
+import { getSessionUser } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-error";
 import { getEffectiveMarkingRule } from "@/lib/scoring";
 import {
@@ -21,6 +22,14 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const sessionUser = await getSessionUser();
+    if (!sessionUser) {
+      return NextResponse.json(
+        { error: "Please log in to view this test attempt.", code: "AUTH_REQUIRED" },
+        { status: 401 }
+      );
+    }
+
     await connectToDatabase();
     const { id } = await context.params;
 
@@ -29,6 +38,12 @@ export async function GET(
       return NextResponse.json(
         { error: "Test attempt not found." },
         { status: 404 }
+      );
+    }
+    if (attempt.userId && String(attempt.userId) !== sessionUser.userId) {
+      return NextResponse.json(
+        { error: "You do not have permission to access this attempt." },
+        { status: 403 }
       );
     }
 
@@ -109,6 +124,14 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const sessionUser = await getSessionUser();
+    if (!sessionUser) {
+      return NextResponse.json(
+        { error: "Authentication required.", code: "AUTH_REQUIRED" },
+        { status: 401 }
+      );
+    }
+
     await connectToDatabase();
     const { id } = await context.params;
     const body = (await req.json()) as {
@@ -121,6 +144,12 @@ export async function PATCH(
       return NextResponse.json(
         { error: "Test attempt not found." },
         { status: 404 }
+      );
+    }
+    if (attempt.userId && String(attempt.userId) !== sessionUser.userId) {
+      return NextResponse.json(
+        { error: "Forbidden." },
+        { status: 403 }
       );
     }
 
@@ -166,8 +195,30 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const sessionUser = await getSessionUser();
+    if (!sessionUser) {
+      return NextResponse.json(
+        { error: "Authentication required.", code: "AUTH_REQUIRED" },
+        { status: 401 }
+      );
+    }
+
     await connectToDatabase();
     const { id } = await context.params;
+
+    const attempt = await TestAttemptModel.findById(id).lean();
+    if (!attempt) {
+      return NextResponse.json(
+        { error: "Test attempt not found." },
+        { status: 404 }
+      );
+    }
+    if (attempt.userId && String(attempt.userId) !== sessionUser.userId) {
+      return NextResponse.json(
+        { error: "Forbidden." },
+        { status: 403 }
+      );
+    }
 
     await QuestionResponseModel.deleteMany({ attemptId: id });
     await TestAttemptModel.findByIdAndDelete(id);

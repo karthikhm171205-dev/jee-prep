@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
+import { getSessionUser } from "@/lib/auth";
 import { handleApiError } from "@/lib/api-error";
 import {
   buildAnalyticsReport,
@@ -24,6 +25,14 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const sessionUser = await getSessionUser();
+    if (!sessionUser) {
+      return NextResponse.json(
+        { error: "Authentication required.", code: "AUTH_REQUIRED" },
+        { status: 401 }
+      );
+    }
+
     await connectToDatabase();
     const { id } = await context.params;
     const body = (await req.json().catch(() => ({}))) as {
@@ -36,6 +45,12 @@ export async function POST(
       return NextResponse.json(
         { error: "Test attempt not found." },
         { status: 404 }
+      );
+    }
+    if (attempt.userId && String(attempt.userId) !== sessionUser.userId) {
+      return NextResponse.json(
+        { error: "Forbidden." },
+        { status: 403 }
       );
     }
 

@@ -3,6 +3,7 @@ import mongoose, { Schema, type Document, type Model } from "mongoose";
 export interface IUser extends Document {
   name: string;
   email: string;
+  passwordHash?: string;
   avatarInitials: string;
   targetExam: "MAINS" | "ADVANCED" | "BOTH";
   createdAt: Date;
@@ -19,6 +20,7 @@ const UserSchema = new Schema<IUser>(
       lowercase: true,
       trim: true,
     },
+    passwordHash: { type: String, select: false },
     avatarInitials: { type: String, default: "JA" },
     targetExam: {
       type: String,

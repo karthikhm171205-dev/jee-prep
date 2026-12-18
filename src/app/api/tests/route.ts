@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
+import { getSessionUser } from "@/lib/auth";
 import {
   ensureBuiltInTests,
-  ensureDefaultUser,
   ensureSeedQuestions,
 } from "@/lib/seed";
 import { handleApiError } from "@/lib/api-error";
@@ -99,18 +99,25 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUser();
+    if (!sessionUser) {
+      return NextResponse.json(
+        {
+          error: "Please sign in or create an account to attend a mock test.",
+          code: "AUTH_REQUIRED",
+        },
+        { status: 401 }
+      );
+    }
+
     await connectToDatabase();
     await ensureSeedQuestions();
-    const user = await ensureDefaultUser();
 
     const body = (await req.json()) as Partial<TestConfigInput> & {
       testId?: string;
     };
 
-    const candidateName =
-      typeof body.candidateName === "string" && body.candidateName.trim()
-        ? body.candidateName.trim()
-        : user.name;
+    const candidateName = sessionUser.name;
 
     // Launch a pre-built Test directly when testId is provided
     if (body.testId) {
@@ -140,7 +147,7 @@ export async function POST(req: NextRequest) {
       }
 
       const attemptDoc = await TestAttemptModel.create({
-        userId: user._id,
+        userId: sessionUser.userId,
         candidateName,
         testId: testDoc._id,
         testSnapshot: {
@@ -282,11 +289,11 @@ export async function POST(req: NextRequest) {
       chapters,
       questionIds: chosenQuestions.map((q) => q._id),
       totalMarks,
-      createdBy: user._id,
+      createdBy: sessionUser.userId,
     });
 
     const attemptDoc = await TestAttemptModel.create({
-      userId: user._id,
+      userId: sessionUser.userId,
       candidateName,
       testId: testDoc._id,
       testSnapshot: {

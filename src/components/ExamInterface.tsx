@@ -563,12 +563,20 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
         <p className="text-sm font-medium text-slate-800">
           {error || "Test session unavailable."}
         </p>
-        <button
-          onClick={() => router.push("/")}
-          className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white"
-        >
-          Back to Dashboard
-        </button>
+        <div className="flex gap-2">
+          <button
+            onClick={() => router.push(`/login?next=/test/${attemptId}`)}
+            className="rounded-lg bg-blue-600 px-4 py-2 text-xs font-medium text-white"
+          >
+            Sign In
+          </button>
+          <button
+            onClick={() => router.push("/")}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white"
+          >
+            Back to Dashboard
+          </button>
+        </div>
       </div>
     );
   }
