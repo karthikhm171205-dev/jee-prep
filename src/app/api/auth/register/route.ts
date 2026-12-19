@@ -4,7 +4,7 @@ import { handleApiError } from "@/lib/api-error";
 import {
   attachSessionCookie,
   computeInitials,
-  hashPassword,
+  hashPasswordAsync,
   type SessionUser,
 } from "@/lib/auth";
 import { UserModel } from "@/models";
@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
     const userDoc = await UserModel.create({
       name,
       email,
-      passwordHash: hashPassword(password),
+      passwordHash: await hashPasswordAsync(password),
       avatarInitials: computeInitials(name),
       targetExam,
     });

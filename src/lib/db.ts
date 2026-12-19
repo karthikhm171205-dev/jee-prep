@@ -33,7 +33,7 @@ async function connectWithDnsFallback(uri: string): Promise<typeof mongoose> {
   try {
     return await mongoose.connect(uri, {
       bufferCommands: false,
-      maxPoolSize: 10,
+      maxPoolSize: 25,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
@@ -45,7 +45,7 @@ async function connectWithDnsFallback(uri: string): Promise<typeof mongoose> {
       dns.setServers(["8.8.8.8", "1.1.1.1"]);
       return await mongoose.connect(uri, {
         bufferCommands: false,
-        maxPoolSize: 10,
+        maxPoolSize: 25,
       });
     }
     throw err;

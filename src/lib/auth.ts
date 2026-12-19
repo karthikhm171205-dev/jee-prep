@@ -43,6 +43,16 @@ export function hashPassword(password: string): string {
   return `${salt}:${derived}`;
 }
 
+export function hashPasswordAsync(password: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const salt = crypto.randomBytes(16).toString("hex");
+    crypto.scrypt(password, salt, 64, (err, derived) => {
+      if (err) return reject(err);
+      resolve(`${salt}:${derived.toString("hex")}`);
+    });
+  });
+}
+
 export function verifyPassword(password: string, stored: string): boolean {
   const parts = stored.split(":");
   if (parts.length !== 2) return false;
@@ -53,6 +63,25 @@ export function verifyPassword(password: string, stored: string): boolean {
   const expected = Buffer.from(expectedHex, "hex");
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
+}
+
+export function verifyPasswordAsync(
+  password: string,
+  stored: string
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const parts = stored.split(":");
+    if (parts.length !== 2) return resolve(false);
+    const [salt, expectedHex] = parts;
+    if (!salt || !expectedHex) return resolve(false);
+
+    crypto.scrypt(password, salt, 64, (err, derived) => {
+      if (err) return resolve(false);
+      const expected = Buffer.from(expectedHex, "hex");
+      if (derived.length !== expected.length) return resolve(false);
+      resolve(crypto.timingSafeEqual(derived, expected));
+    });
+  });
 }
 
 export function createSessionToken(user: SessionUser): string {

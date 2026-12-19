@@ -3,7 +3,7 @@ import { connectToDatabase } from "@/lib/db";
 import { handleApiError } from "@/lib/api-error";
 import {
   attachSessionCookie,
-  verifyPassword,
+  verifyPasswordAsync,
   type SessionUser,
 } from "@/lib/auth";
 import { UserModel } from "@/models";
@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
     if (
       !userDoc ||
       !userDoc.passwordHash ||
-      !verifyPassword(password, userDoc.passwordHash)
+      !(await verifyPasswordAsync(password, userDoc.passwordHash))
     ) {
       return NextResponse.json(
         { error: "Invalid email or password." },

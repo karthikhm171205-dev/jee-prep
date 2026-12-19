@@ -207,9 +207,14 @@ declare global {
     | Promise<{ seeded: boolean; totalQuestions: number }>
     | undefined;
   var builtInTestsPromise: Promise<void> | undefined;
+  var seedVerifiedCount: number | undefined;
+  var builtInVerified: boolean | undefined;
 }
 
 export async function ensureBuiltInTests(forceRefresh = false) {
+  if (!forceRefresh && global.builtInVerified) {
+    return;
+  }
   if (!forceRefresh && global.builtInTestsPromise) {
     return global.builtInTestsPromise;
   }
@@ -225,6 +230,7 @@ export async function ensureBuiltInTests(forceRefresh = false) {
       }));
 
     if (existingCount >= 100 && !hasStaleMains && !forceRefresh) {
+      global.builtInVerified = true;
       return;
     }
 
@@ -278,6 +284,7 @@ export async function ensureBuiltInTests(forceRefresh = false) {
     if (ops.length > 0) {
       await TestModel.bulkWrite(ops, { ordered: false });
     }
+    global.builtInVerified = true;
   };
 
   global.builtInTestsPromise = run().finally(() => {
@@ -338,6 +345,14 @@ export async function ensureSeedQuestions(): Promise<{
   seeded: boolean;
   totalQuestions: number;
 }> {
+  if (
+    typeof global.seedVerifiedCount === "number" &&
+    global.seedVerifiedCount >= SEED_QUESTIONS.length &&
+    global.builtInVerified
+  ) {
+    return { seeded: false, totalQuestions: global.seedVerifiedCount };
+  }
+
   if (global.seedQuestionsPromise) {
     return global.seedQuestionsPromise;
   }
@@ -346,6 +361,7 @@ export async function ensureSeedQuestions(): Promise<{
     const count = await QuestionModel.countDocuments();
     if (count >= SEED_QUESTIONS.length) {
       await ensureBuiltInTests();
+      global.seedVerifiedCount = count;
       return { seeded: false, totalQuestions: count };
     }
 
@@ -362,6 +378,7 @@ export async function ensureSeedQuestions(): Promise<{
     await ensureBuiltInTests(true);
 
     const updatedCount = await QuestionModel.countDocuments();
+    global.seedVerifiedCount = updatedCount;
     return { seeded: missing.length > 0, totalQuestions: updatedCount };
   };
 
