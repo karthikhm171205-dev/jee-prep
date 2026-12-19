@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { generateText } from "ai";
 import { connectToDatabase } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
+import { getCachedQuestionsMap } from "@/lib/cache";
 import { handleApiError } from "@/lib/api-error";
 import {
   buildTutorSystemPrompt,
@@ -47,7 +48,30 @@ export async function POST(req: NextRequest) {
       [...messages].reverse().find((m) => m.role === "user")?.content?.trim() ||
       "Explain this question step-by-step";
 
-    const questionDoc = await QuestionModel.findById(questionId).lean();
+    const cachedQMap = await getCachedQuestionsMap();
+    const cachedQ = cachedQMap.get(questionId);
+    const questionDoc = cachedQ
+      ? (cachedQ as unknown as {
+          _id: unknown;
+          examType: QuestionDTO["examType"];
+          year: number;
+          shift?: string;
+          questionType: QuestionDTO["questionType"];
+          subject: QuestionDTO["subject"];
+          chapter: string;
+          microConcept: string;
+          questionText: string;
+          imageUrl?: string;
+          options?: QuestionDTO["options"];
+          correctAnswer?: QuestionDTO["correctAnswer"];
+          marksPositive: number;
+          marksNegative: number;
+          partialMarking: boolean;
+          solution?: string;
+          difficulty: QuestionDTO["difficulty"];
+          paperSection?: string;
+        })
+      : await QuestionModel.findById(questionId).lean();
     if (!questionDoc) {
       return NextResponse.json(
         { error: "Question not found." },
@@ -79,10 +103,16 @@ export async function POST(req: NextRequest) {
           );
         }
 
-        const resp = await QuestionResponseModel.findOne({
-          attemptId: attempt._id,
-          questionId: questionDoc._id,
-        }).lean();
+        const embeddedMatch = Array.isArray(attempt.responses)
+          ? attempt.responses.find((r) => String(r.questionId) === questionId)
+          : undefined;
+
+        const resp =
+          embeddedMatch ??
+          (await QuestionResponseModel.findOne({
+            attemptId: attempt._id,
+            questionId: String(questionDoc._id),
+          }).lean());
 
         if (resp) {
           selectedAnswer = resp.selectedAnswer;

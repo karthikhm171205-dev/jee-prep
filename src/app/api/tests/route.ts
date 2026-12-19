@@ -13,7 +13,6 @@ import { handleApiError } from "@/lib/api-error";
 import { getEffectiveMarkingRule } from "@/lib/scoring";
 import {
   QuestionModel,
-  QuestionResponseModel,
   TestAttemptModel,
   TestModel,
   type IQuestion,
@@ -149,6 +148,21 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const embeddedResponses = orderedQuestions.map((q, index) => ({
+        questionId: q._id,
+        orderIndex: index,
+        subject: q.subject,
+        selectedAnswer: null,
+        ntaStatus: (index === 0 ? "NOT_ANSWERED" : "NOT_VISITED") as
+          | "NOT_ANSWERED"
+          | "NOT_VISITED",
+        timeSpentSeconds: 0,
+        isCorrect: false,
+        isPartiallyCorrect: false,
+        marksAwarded: 0,
+        telemetryCategory: "NORMAL_UNATTEMPTED" as const,
+      }));
+
       const attemptDoc = await TestAttemptModel.create({
         userId: sessionUser.userId,
         candidateName,
@@ -164,23 +178,8 @@ export async function POST(req: NextRequest) {
         startedAt: new Date(),
         timeRemainingSeconds: testMeta.durationMinutes * 60,
         maxScore: testMeta.totalMarks,
+        responses: embeddedResponses,
       });
-
-      const responseDocs = orderedQuestions.map((q, index) => ({
-        attemptId: attemptDoc._id,
-        questionId: q._id,
-        orderIndex: index,
-        subject: q.subject,
-        selectedAnswer: null,
-        ntaStatus: index === 0 ? "NOT_ANSWERED" : "NOT_VISITED",
-        timeSpentSeconds: 0,
-        isCorrect: false,
-        isPartiallyCorrect: false,
-        marksAwarded: 0,
-        telemetryCategory: "NORMAL_UNATTEMPTED",
-      }));
-
-      await QuestionResponseModel.insertMany(responseDocs, { ordered: false });
 
       return NextResponse.json(
         {
@@ -295,6 +294,21 @@ export async function POST(req: NextRequest) {
       createdBy: sessionUser.userId,
     });
 
+    const embeddedResponses = chosenQuestions.map((q, index) => ({
+      questionId: q._id,
+      orderIndex: index,
+      subject: q.subject,
+      selectedAnswer: null,
+      ntaStatus: (index === 0 ? "NOT_ANSWERED" : "NOT_VISITED") as
+        | "NOT_ANSWERED"
+        | "NOT_VISITED",
+      timeSpentSeconds: 0,
+      isCorrect: false,
+      isPartiallyCorrect: false,
+      marksAwarded: 0,
+      telemetryCategory: "NORMAL_UNATTEMPTED" as const,
+    }));
+
     const attemptDoc = await TestAttemptModel.create({
       userId: sessionUser.userId,
       candidateName,
@@ -310,23 +324,8 @@ export async function POST(req: NextRequest) {
       startedAt: new Date(),
       timeRemainingSeconds: durationMinutes * 60,
       maxScore: totalMarks,
+      responses: embeddedResponses,
     });
-
-    const responseDocs = chosenQuestions.map((q, index) => ({
-      attemptId: attemptDoc._id,
-      questionId: q._id,
-      orderIndex: index,
-      subject: q.subject,
-      selectedAnswer: null,
-      ntaStatus: index === 0 ? "NOT_ANSWERED" : "NOT_VISITED",
-      timeSpentSeconds: 0,
-      isCorrect: false,
-      isPartiallyCorrect: false,
-      marksAwarded: 0,
-      telemetryCategory: "NORMAL_UNATTEMPTED",
-    }));
-
-    await QuestionResponseModel.insertMany(responseDocs);
 
     return NextResponse.json(
       {

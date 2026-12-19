@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
@@ -26,7 +27,10 @@ export async function GET(
     const sessionUser = await getSessionUser();
     if (!sessionUser) {
       return NextResponse.json(
-        { error: "Please log in to view this test attempt.", code: "AUTH_REQUIRED" },
+        {
+          error: "Please log in to view this test attempt.",
+          code: "AUTH_REQUIRED",
+        },
         { status: 401 }
       );
     }
@@ -48,11 +52,16 @@ export async function GET(
       );
     }
 
-    const rawResponses = await QuestionResponseModel.find({
-      attemptId: attempt._id,
-    })
-      .sort({ orderIndex: 1 })
-      .lean();
+    const hasEmbedded =
+      Array.isArray(attempt.responses) && attempt.responses.length > 0;
+
+    const rawResponses = hasEmbedded
+      ? [...attempt.responses!].sort((a, b) => a.orderIndex - b.orderIndex)
+      : await QuestionResponseModel.find({
+          attemptId: attempt._id,
+        })
+          .sort({ orderIndex: 1 })
+          .lean();
 
     const cachedQMap = await getCachedQuestionsMap();
     const missingIds = rawResponses
@@ -74,7 +83,7 @@ export async function GET(
     const isSubmitted = attempt.status === "SUBMITTED";
 
     const responses = rawResponses
-      .map((r) => {
+      .map((r, idx) => {
         const q = cachedQMap.get(String(r.questionId)) as
           | {
               _id: unknown;
@@ -128,9 +137,12 @@ export async function GET(
         qDto.marksNegative = effectiveRule.marksNegative;
         qDto.partialMarking = effectiveRule.partialMarking;
 
+        const legacyId =
+          "_id" in r && r._id ? String(r._id) : `${attempt._id}_${idx}`;
+
         return {
-          _id: String(r._id),
-          attemptId: String(r.attemptId),
+          _id: legacyId,
+          attemptId: String(attempt._id),
           questionId: String(r.questionId),
           orderIndex: r.orderIndex,
           subject: r.subject,
@@ -146,7 +158,13 @@ export async function GET(
       })
       .filter(Boolean);
 
-    return NextResponse.json({ attempt, responses });
+    const { responses: omitted, ...attemptWithoutResponses } = attempt;
+    void omitted;
+
+    return NextResponse.json({
+      attempt: attemptWithoutResponses,
+      responses,
+    });
   } catch (error) {
     return handleApiError(error);
   }
@@ -172,7 +190,9 @@ export async function PATCH(
       responses?: PatchResponseItem[];
     };
 
-    const attempt = await TestAttemptModel.findById(id);
+    const attempt = await TestAttemptModel.findById(id)
+      .select("userId status responses")
+      .lean();
     if (!attempt) {
       return NextResponse.json(
         { error: "Test attempt not found." },
@@ -180,12 +200,8 @@ export async function PATCH(
       );
     }
     if (attempt.userId && String(attempt.userId) !== sessionUser.userId) {
-      return NextResponse.json(
-        { error: "Forbidden." },
-        { status: 403 }
-      );
+      return NextResponse.json({ error: "Forbidden." }, { status: 403 });
     }
-
     if (attempt.status === "SUBMITTED") {
       return NextResponse.json(
         { error: "Attempt already submitted." },
@@ -193,28 +209,85 @@ export async function PATCH(
       );
     }
 
-    if (typeof body.timeRemainingSeconds === "number") {
-      attempt.timeRemainingSeconds = Math.max(
-        0,
-        Math.floor(body.timeRemainingSeconds)
-      );
-      await attempt.save();
-    }
+    const hasEmbedded =
+      Array.isArray(attempt.responses) && attempt.responses.length > 0;
 
-    if (Array.isArray(body.responses) && body.responses.length > 0) {
-      const bulkOps = body.responses.map((item) => ({
-        updateOne: {
-          filter: { attemptId: attempt._id, questionId: item.questionId },
-          update: {
+    if (hasEmbedded) {
+      const setPayload: Record<string, unknown> = {};
+      const arrayFilters: Array<Record<string, unknown>> = [];
+
+      if (typeof body.timeRemainingSeconds === "number") {
+        setPayload.timeRemainingSeconds = Math.max(
+          0,
+          Math.floor(body.timeRemainingSeconds)
+        );
+      }
+
+      if (Array.isArray(body.responses) && body.responses.length > 0) {
+        const dedupedMap = new Map<string, PatchResponseItem>();
+        for (const item of body.responses) {
+          if (mongoose.Types.ObjectId.isValid(item.questionId)) {
+            dedupedMap.set(item.questionId, item);
+          }
+        }
+        let idx = 0;
+        for (const item of dedupedMap.values()) {
+          const alias = `r${idx++}`;
+          setPayload[`responses.$[${alias}].selectedAnswer`] =
+            item.selectedAnswer ?? null;
+          setPayload[`responses.$[${alias}].ntaStatus`] = item.ntaStatus;
+          setPayload[`responses.$[${alias}].timeSpentSeconds`] = Math.max(
+            0,
+            Math.round(item.timeSpentSeconds ?? 0)
+          );
+          arrayFilters.push({
+            [`${alias}.questionId`]: new mongoose.Types.ObjectId(
+              item.questionId
+            ),
+          });
+        }
+      }
+
+      if (Object.keys(setPayload).length > 0) {
+        await TestAttemptModel.updateOne(
+          { _id: id, status: "IN_PROGRESS" },
+          { $set: setPayload },
+          arrayFilters.length > 0 ? { arrayFilters } : undefined
+        );
+      }
+    } else {
+      // Legacy separate QuestionResponse fallback
+      if (typeof body.timeRemainingSeconds === "number") {
+        await TestAttemptModel.updateOne(
+          { _id: id },
+          {
             $set: {
-              selectedAnswer: item.selectedAnswer ?? null,
-              ntaStatus: item.ntaStatus,
-              timeSpentSeconds: Math.max(0, Math.round(item.timeSpentSeconds ?? 0)),
+              timeRemainingSeconds: Math.max(
+                0,
+                Math.floor(body.timeRemainingSeconds)
+              ),
+            },
+          }
+        );
+      }
+      if (Array.isArray(body.responses) && body.responses.length > 0) {
+        const bulkOps = body.responses.map((item) => ({
+          updateOne: {
+            filter: { attemptId: attempt._id, questionId: item.questionId },
+            update: {
+              $set: {
+                selectedAnswer: item.selectedAnswer ?? null,
+                ntaStatus: item.ntaStatus,
+                timeSpentSeconds: Math.max(
+                  0,
+                  Math.round(item.timeSpentSeconds ?? 0)
+                ),
+              },
             },
           },
-        },
-      }));
-      await QuestionResponseModel.bulkWrite(bulkOps);
+        }));
+        await QuestionResponseModel.bulkWrite(bulkOps);
+      }
     }
 
     return NextResponse.json({ saved: true });
@@ -239,7 +312,9 @@ export async function DELETE(
     await connectToDatabase();
     const { id } = await context.params;
 
-    const attempt = await TestAttemptModel.findById(id).lean();
+    const attempt = await TestAttemptModel.findById(id)
+      .select("userId responses")
+      .lean();
     if (!attempt) {
       return NextResponse.json(
         { error: "Test attempt not found." },
@@ -247,14 +322,16 @@ export async function DELETE(
       );
     }
     if (attempt.userId && String(attempt.userId) !== sessionUser.userId) {
-      return NextResponse.json(
-        { error: "Forbidden." },
-        { status: 403 }
-      );
+      return NextResponse.json({ error: "Forbidden." }, { status: 403 });
     }
 
-    await QuestionResponseModel.deleteMany({ attemptId: id });
+    const hasEmbedded =
+      Array.isArray(attempt.responses) && attempt.responses.length > 0;
+
     await TestAttemptModel.findByIdAndDelete(id);
+    if (!hasEmbedded) {
+      await QuestionResponseModel.deleteMany({ attemptId: id });
+    }
 
     return NextResponse.json({ deleted: true });
   } catch (error) {

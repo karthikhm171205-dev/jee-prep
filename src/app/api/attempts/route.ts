@@ -15,6 +15,7 @@ export async function GET() {
     const attempts = await TestAttemptModel.find({
       userId: sessionUser.userId,
     })
+      .select("-responses")
       .sort({ createdAt: -1 })
       .limit(50)
       .lean();

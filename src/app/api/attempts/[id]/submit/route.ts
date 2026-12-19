@@ -41,7 +41,7 @@ export async function POST(
       responses?: SubmitResponseItem[];
     };
 
-    const attempt = await TestAttemptModel.findById(id);
+    const attempt = await TestAttemptModel.findById(id).lean();
     if (!attempt) {
       return NextResponse.json(
         { error: "Test attempt not found." },
@@ -49,19 +49,29 @@ export async function POST(
       );
     }
     if (attempt.userId && String(attempt.userId) !== sessionUser.userId) {
-      return NextResponse.json(
-        { error: "Forbidden." },
-        { status: 403 }
-      );
+      return NextResponse.json({ error: "Forbidden." }, { status: 403 });
     }
 
     if (attempt.status === "SUBMITTED") {
-      return NextResponse.json({ attempt, alreadySubmitted: true });
+      const { responses: omitted, ...attemptMeta } = attempt;
+      void omitted;
+      return NextResponse.json({
+        attempt: attemptMeta,
+        analytics: attempt.analytics,
+        alreadySubmitted: true,
+      });
     }
 
-    const dbResponses = await QuestionResponseModel.find({
-      attemptId: attempt._id,
-    }).sort({ orderIndex: 1 });
+    const hasEmbedded =
+      Array.isArray(attempt.responses) && attempt.responses.length > 0;
+
+    const dbResponses = hasEmbedded
+      ? [...attempt.responses!].sort((a, b) => a.orderIndex - b.orderIndex)
+      : await QuestionResponseModel.find({
+          attemptId: attempt._id,
+        })
+          .sort({ orderIndex: 1 })
+          .lean();
 
     const incomingMap = new Map<string, SubmitResponseItem>();
     if (Array.isArray(body.responses)) {
@@ -88,7 +98,8 @@ export async function POST(
     }
 
     const scoredItems = [];
-    const bulkOps = [];
+    const evaluatedEmbedded = [];
+    const legacyBulkOps = [];
 
     for (const r of dbResponses) {
       const q = cachedQMap.get(String(r.questionId)) as
@@ -164,26 +175,41 @@ export async function POST(
         scored,
       });
 
-      bulkOps.push({
-        updateOne: {
-          filter: { _id: r._id },
-          update: {
-            $set: {
-              selectedAnswer,
-              ntaStatus,
-              timeSpentSeconds,
-              isCorrect: scored.isCorrect,
-              isPartiallyCorrect: scored.isPartiallyCorrect,
-              marksAwarded: scored.marksAwarded,
-              telemetryCategory: scored.telemetryCategory,
+      if (hasEmbedded) {
+        evaluatedEmbedded.push({
+          questionId: r.questionId,
+          orderIndex: r.orderIndex,
+          subject: r.subject,
+          selectedAnswer,
+          ntaStatus,
+          timeSpentSeconds,
+          isCorrect: scored.isCorrect,
+          isPartiallyCorrect: scored.isPartiallyCorrect,
+          marksAwarded: scored.marksAwarded,
+          telemetryCategory: scored.telemetryCategory,
+        });
+      } else if ("_id" in r && r._id) {
+        legacyBulkOps.push({
+          updateOne: {
+            filter: { _id: r._id },
+            update: {
+              $set: {
+                selectedAnswer,
+                ntaStatus,
+                timeSpentSeconds,
+                isCorrect: scored.isCorrect,
+                isPartiallyCorrect: scored.isPartiallyCorrect,
+                marksAwarded: scored.marksAwarded,
+                telemetryCategory: scored.telemetryCategory,
+              },
             },
           },
-        },
-      });
+        });
+      }
     }
 
-    if (bulkOps.length > 0) {
-      await QuestionResponseModel.bulkWrite(bulkOps);
+    if (!hasEmbedded && legacyBulkOps.length > 0) {
+      await QuestionResponseModel.bulkWrite(legacyBulkOps);
     }
 
     const analytics = buildAnalyticsReport(
@@ -191,24 +217,39 @@ export async function POST(
       attempt.testSnapshot.subjects
     );
 
-    attempt.status = "SUBMITTED";
-    attempt.submittedAt = new Date();
+    const updateSet: Record<string, unknown> = {
+      status: "SUBMITTED",
+      submittedAt: new Date(),
+      totalScore: analytics.totalScore,
+      maxScore: analytics.maxScore,
+      percentage: analytics.percentage,
+      accuracy: analytics.accuracy,
+      attemptRate: analytics.attemptRate,
+      analytics,
+    };
+
     if (typeof body.timeRemainingSeconds === "number") {
-      attempt.timeRemainingSeconds = Math.max(
+      updateSet.timeRemainingSeconds = Math.max(
         0,
         Math.floor(body.timeRemainingSeconds)
       );
     }
-    attempt.totalScore = analytics.totalScore;
-    attempt.maxScore = analytics.maxScore;
-    attempt.percentage = analytics.percentage;
-    attempt.accuracy = analytics.accuracy;
-    attempt.attemptRate = analytics.attemptRate;
-    attempt.analytics = analytics;
+    if (hasEmbedded) {
+      updateSet.responses = evaluatedEmbedded;
+    }
 
-    await attempt.save();
+    const updatedAttempt = await TestAttemptModel.findOneAndUpdate(
+      { _id: attempt._id, status: "IN_PROGRESS" },
+      { $set: updateSet },
+      { returnDocument: "after" }
+    )
+      .select("-responses")
+      .lean();
 
-    return NextResponse.json({ attempt, analytics });
+    return NextResponse.json({
+      attempt: updatedAttempt ?? attempt,
+      analytics,
+    });
   } catch (error) {
     return handleApiError(error);
   }
