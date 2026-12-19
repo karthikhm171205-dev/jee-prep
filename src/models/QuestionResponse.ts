@@ -69,6 +69,7 @@ const QuestionResponseSchema = new Schema<IQuestionResponse>(
 );
 
 QuestionResponseSchema.index({ attemptId: 1, orderIndex: 1 }, { unique: true });
+QuestionResponseSchema.index({ attemptId: 1, questionId: 1 });
 
 export const QuestionResponseModel: Model<IQuestionResponse> =
   mongoose.models.QuestionResponse ||

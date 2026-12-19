@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
+import { getCachedQuestionsMap } from "@/lib/cache";
 import { handleApiError } from "@/lib/api-error";
 import {
   buildAnalyticsReport,
@@ -69,17 +70,49 @@ export async function POST(
       }
     }
 
-    const questionIds = dbResponses.map((r) => r.questionId);
-    const questions = await QuestionModel.find({
-      _id: { $in: questionIds },
-    }).lean();
-    const questionMap = new Map(questions.map((q) => [String(q._id), q]));
+    const cachedQMap = await getCachedQuestionsMap();
+    const missingIds = dbResponses
+      .map((r) => String(r.questionId))
+      .filter((qId) => !cachedQMap.has(qId));
+
+    if (missingIds.length > 0) {
+      const missingDocs = await QuestionModel.find({
+        _id: { $in: missingIds },
+      }).lean();
+      for (const doc of missingDocs) {
+        cachedQMap.set(
+          String(doc._id),
+          doc as unknown as Record<string, unknown>
+        );
+      }
+    }
 
     const scoredItems = [];
     const bulkOps = [];
 
     for (const r of dbResponses) {
-      const q = questionMap.get(String(r.questionId));
+      const q = cachedQMap.get(String(r.questionId)) as
+        | {
+            _id: unknown;
+            examType: QuestionDTO["examType"];
+            year: number;
+            shift?: string;
+            questionType: QuestionDTO["questionType"];
+            subject: QuestionDTO["subject"];
+            chapter: string;
+            microConcept: string;
+            questionText: string;
+            imageUrl?: string;
+            options?: QuestionDTO["options"];
+            correctAnswer?: QuestionDTO["correctAnswer"];
+            marksPositive: number;
+            marksNegative: number;
+            partialMarking: boolean;
+            solution?: string;
+            difficulty: QuestionDTO["difficulty"];
+            paperSection?: string;
+          }
+        | undefined;
       if (!q) continue;
 
       const override = incomingMap.get(String(r.questionId));

@@ -95,6 +95,7 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
   const responsesRef = useRef<QuestionResponseDTO[]>([]);
   const timeRef = useRef<number>(0);
   const activeOrderRef = useRef<number>(0);
+  const dirtyQuestionIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     responsesRef.current = responses;
@@ -140,18 +141,31 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
   const syncToServer = useCallback(
     async (
       nextResponses?: QuestionResponseDTO[],
-      nextTime?: number
+      nextTime?: number,
+      explicitDirtyIds?: string[]
     ) => {
       if (!isLoadedRef.current || submittingRef.current) return;
       const list = nextResponses ?? responsesRef.current;
       const remTime = nextTime ?? timeRef.current;
+
+      if (explicitDirtyIds) {
+        for (const qId of explicitDirtyIds) {
+          dirtyQuestionIdsRef.current.add(qId);
+        }
+      }
+      const dirtySet = dirtyQuestionIdsRef.current;
+      const toSend =
+        dirtySet.size > 0
+          ? list.filter((r) => dirtySet.has(r.questionId))
+          : [];
+
       try {
         const res = await fetch(`/api/attempts/${attemptId}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             timeRemainingSeconds: remTime,
-            responses: list.map((r) => ({
+            responses: toSend.map((r) => ({
               questionId: r.questionId,
               selectedAnswer: r.selectedAnswer,
               ntaStatus: r.ntaStatus,
@@ -160,6 +174,9 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
           }),
         });
         if (res.ok) {
+          for (const sent of toSend) {
+            dirtyQuestionIdsRef.current.delete(sent.questionId);
+          }
           setLastSyncedAt(new Date().toLocaleTimeString());
         }
       } catch {
@@ -308,6 +325,10 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
 
         setResponses((prevRes) => {
           const curIdx = activeOrderRef.current;
+          const curItem = prevRes[curIdx];
+          if (curItem) {
+            dirtyQuestionIdsRef.current.add(curItem.questionId);
+          }
           const updated = prevRes.map((r, idx) =>
             idx === curIdx
               ? { ...r, timeSpentSeconds: r.timeSpentSeconds + 1 }
@@ -381,9 +402,11 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
     if (targetOrderIndex < 0 || targetOrderIndex >= responses.length) return;
     const targetSubj = responses[targetOrderIndex].subject;
 
+    dirtyQuestionIdsRef.current.add(activeResponse.questionId);
     setResponses((prev) => {
       const updated = prev.map((r, idx) => {
         if (idx === targetOrderIndex && r.ntaStatus === "NOT_VISITED") {
+          dirtyQuestionIdsRef.current.add(r.questionId);
           return { ...r, ntaStatus: "NOT_ANSWERED" as NTAStatus };
         }
         return r;
@@ -410,6 +433,7 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
     if (!activeResponse) return;
     const answered = hasAnswerValue(nextAnswer);
 
+    dirtyQuestionIdsRef.current.add(activeResponse.questionId);
     setResponses((prev) => {
       const updated = prev.map((r, idx) => {
         if (idx !== activeOrderIndex) return r;
@@ -501,7 +525,10 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
     setActiveOrderIndex(nextIdx);
     setActiveSubject(nextSubj);
     persistLocalBackup(updated, timeRef.current, nextIdx);
-    syncToServer(updated, timeRef.current);
+    syncToServer(updated, timeRef.current, [
+      activeResponse.questionId,
+      ...(responses[nextIdx] ? [responses[nextIdx].questionId] : []),
+    ]);
   };
 
   const handleClearResponse = () => {
@@ -517,7 +544,7 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
     );
     setResponses(updated);
     persistLocalBackup(updated, timeRef.current, activeOrderIndex);
-    syncToServer(updated, timeRef.current);
+    syncToServer(updated, timeRef.current, [activeResponse.questionId]);
   };
 
   const handleMarkForReviewAndNext = () => {
@@ -545,7 +572,10 @@ export function ExamInterface({ attemptId }: ExamInterfaceProps) {
     setActiveOrderIndex(nextIdx);
     setActiveSubject(nextSubj);
     persistLocalBackup(updated, timeRef.current, nextIdx);
-    syncToServer(updated, timeRef.current);
+    syncToServer(updated, timeRef.current, [
+      activeResponse.questionId,
+      ...(responses[nextIdx] ? [responses[nextIdx].questionId] : []),
+    ]);
   };
 
   if (loading) {

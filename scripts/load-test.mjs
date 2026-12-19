@@ -257,6 +257,21 @@ async function runVirtualStudent(index, runTag, baseUrl, metrics) {
   return { email, attemptId };
 }
 
+async function connectForCleanup(uri) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await mongoose.connect(uri);
+      return;
+    } catch (err) {
+      if (attempt === 1) {
+        dns.setServers(["8.8.8.8", "1.1.1.1"]);
+      }
+      if (attempt === 3) throw err;
+      await new Promise((r) => setTimeout(r, 1000 * attempt));
+    }
+  }
+}
+
 async function cleanupLoadTestData(runTag) {
   loadEnvLocal();
   const uri = process.env.MONGODB_URI?.trim();
@@ -264,12 +279,7 @@ async function cleanupLoadTestData(runTag) {
     console.warn("Skipping DB cleanup: MONGODB_URI not found.");
     return;
   }
-  try {
-    await mongoose.connect(uri);
-  } catch {
-    dns.setServers(["8.8.8.8", "1.1.1.1"]);
-    await mongoose.connect(uri);
-  }
+  await connectForCleanup(uri);
 
   const usersCol = mongoose.connection.collection("users");
   const attemptsCol = mongoose.connection.collection("testattempts");

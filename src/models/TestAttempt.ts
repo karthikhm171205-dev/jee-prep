@@ -71,6 +71,7 @@ const TestAttemptSchema = new Schema<ITestAttempt>(
 );
 
 TestAttemptSchema.index({ createdAt: -1 });
+TestAttemptSchema.index({ userId: 1, createdAt: -1 });
 
 export const TestAttemptModel: Model<ITestAttempt> =
   mongoose.models.TestAttempt ||

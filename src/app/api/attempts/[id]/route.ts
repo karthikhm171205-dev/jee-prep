@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
+import { getCachedQuestionsMap } from "@/lib/cache";
 import { handleApiError } from "@/lib/api-error";
 import { getEffectiveMarkingRule } from "@/lib/scoring";
 import {
@@ -53,17 +54,49 @@ export async function GET(
       .sort({ orderIndex: 1 })
       .lean();
 
-    const questionIds = rawResponses.map((r) => r.questionId);
-    const questions = await QuestionModel.find({
-      _id: { $in: questionIds },
-    }).lean();
+    const cachedQMap = await getCachedQuestionsMap();
+    const missingIds = rawResponses
+      .map((r) => String(r.questionId))
+      .filter((qId) => !cachedQMap.has(qId));
 
-    const questionMap = new Map(questions.map((q) => [String(q._id), q]));
+    if (missingIds.length > 0) {
+      const missingDocs = await QuestionModel.find({
+        _id: { $in: missingIds },
+      }).lean();
+      for (const doc of missingDocs) {
+        cachedQMap.set(
+          String(doc._id),
+          doc as unknown as Record<string, unknown>
+        );
+      }
+    }
+
     const isSubmitted = attempt.status === "SUBMITTED";
 
     const responses = rawResponses
       .map((r) => {
-        const q = questionMap.get(String(r.questionId));
+        const q = cachedQMap.get(String(r.questionId)) as
+          | {
+              _id: unknown;
+              examType: QuestionDTO["examType"];
+              year: number;
+              shift?: string;
+              questionType: QuestionDTO["questionType"];
+              subject: QuestionDTO["subject"];
+              chapter: string;
+              microConcept: string;
+              questionText: string;
+              imageUrl?: string;
+              options?: QuestionDTO["options"];
+              correctAnswer?: QuestionDTO["correctAnswer"];
+              marksPositive: number;
+              marksNegative: number;
+              partialMarking: boolean;
+              solution?: string;
+              difficulty: QuestionDTO["difficulty"];
+              paperSection?: string;
+            }
+          | undefined;
         if (!q) return null;
 
         const qDto: QuestionDTO = {

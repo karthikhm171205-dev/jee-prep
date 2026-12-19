@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
 import {
+  getCachedBuiltInTests,
+  getCachedQuestionsMap,
+} from "@/lib/cache";
+import {
   ensureBuiltInTests,
   ensureSeedQuestions,
 } from "@/lib/seed";
@@ -17,20 +21,6 @@ import {
 import type { QuestionDTO, Subject, TestConfigInput, TestMode } from "@/types/jee";
 
 const SUBJECT_ORDER: Subject[] = ["PHYSICS", "CHEMISTRY", "MATHEMATICS"];
-
-function presetSortRank(presetKey?: string): [number, number] {
-  if (!presetKey) return [99, 0];
-  if (presetKey.startsWith("BUILTIN_MAINS_")) {
-    return [0, Number(presetKey.replace("BUILTIN_MAINS_", "")) || 0];
-  }
-  if (presetKey.startsWith("BUILTIN_HYBRID_")) {
-    return [1, Number(presetKey.replace("BUILTIN_HYBRID_", "")) || 0];
-  }
-  if (presetKey.startsWith("BUILTIN_ADV_")) {
-    return [2, Number(presetKey.replace("BUILTIN_ADV_", "")) || 0];
-  }
-  return [99, 0];
-}
 
 function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
@@ -70,24 +60,17 @@ export async function GET() {
     await ensureSeedQuestions();
     await ensureBuiltInTests();
 
-    const builtInDocs = await TestModel.find({ isBuiltIn: true }).lean();
-    const sorted = builtInDocs.sort((a, b) => {
-      const [ga, na] = presetSortRank(a.presetKey);
-      const [gb, nb] = presetSortRank(b.presetKey);
-      if (ga !== gb) return ga - gb;
-      return na - nb;
-    });
-
-    const tests = sorted.map((t) => ({
-      _id: String(t._id),
+    const cachedTests = await getCachedBuiltInTests();
+    const tests = cachedTests.map((t) => ({
+      _id: t._id,
       title: t.title,
-      description: t.description ?? "",
+      description: t.description,
       presetKey: t.presetKey,
       mode: t.mode,
       durationMinutes: t.durationMinutes,
       subjects: t.subjects,
       difficultyRatio: t.difficultyRatio,
-      questionCount: t.questionIds.length,
+      questionCount: t.questionCount,
       totalMarks: t.totalMarks,
     }));
 
@@ -119,24 +102,44 @@ export async function POST(req: NextRequest) {
 
     const candidateName = sessionUser.name;
 
-    // Launch a pre-built Test directly when testId is provided
+    // Launch a pre-built Test directly from cache + cached question map
     if (body.testId) {
-      const testDoc = await TestModel.findById(body.testId).exec();
-      if (!testDoc) {
+      const cachedBuiltIns = await getCachedBuiltInTests();
+      const cachedTest = cachedBuiltIns.find((t) => t._id === body.testId);
+
+      const testMeta = cachedTest
+        ? cachedTest
+        : await (async () => {
+            const doc = await TestModel.findById(body.testId).lean();
+            if (!doc) return null;
+            return {
+              _id: String(doc._id),
+              title: doc.title,
+              mode: doc.mode,
+              durationMinutes: doc.durationMinutes,
+              totalMarks: doc.totalMarks,
+              subjects: doc.subjects,
+              questionIds: doc.questionIds.map((id) => String(id)),
+            };
+          })();
+
+      if (!testMeta) {
         return NextResponse.json(
           { error: "Built-in test not found." },
           { status: 404 }
         );
       }
 
-      const questions = await QuestionModel.find({
-        _id: { $in: testDoc.questionIds },
-      }).exec();
-      const qMap = new Map(questions.map((q) => [String(q._id), q]));
-      const orderedQuestions: typeof questions = [];
-      for (const id of testDoc.questionIds) {
-        const q = qMap.get(String(id));
-        if (q) orderedQuestions.push(q);
+      const qMap = await getCachedQuestionsMap();
+      const orderedQuestions: Array<{ _id: string; subject: Subject }> = [];
+      for (const qId of testMeta.questionIds) {
+        const q = qMap.get(qId);
+        if (q) {
+          orderedQuestions.push({
+            _id: String(q._id),
+            subject: q.subject as Subject,
+          });
+        }
       }
 
       if (orderedQuestions.length === 0) {
@@ -149,18 +152,18 @@ export async function POST(req: NextRequest) {
       const attemptDoc = await TestAttemptModel.create({
         userId: sessionUser.userId,
         candidateName,
-        testId: testDoc._id,
+        testId: testMeta._id,
         testSnapshot: {
-          title: testDoc.title,
-          mode: testDoc.mode,
-          durationMinutes: testDoc.durationMinutes,
-          totalMarks: testDoc.totalMarks,
-          subjects: testDoc.subjects,
+          title: testMeta.title,
+          mode: testMeta.mode,
+          durationMinutes: testMeta.durationMinutes,
+          totalMarks: testMeta.totalMarks,
+          subjects: testMeta.subjects,
         },
         status: "IN_PROGRESS",
         startedAt: new Date(),
-        timeRemainingSeconds: testDoc.durationMinutes * 60,
-        maxScore: testDoc.totalMarks,
+        timeRemainingSeconds: testMeta.durationMinutes * 60,
+        maxScore: testMeta.totalMarks,
       });
 
       const responseDocs = orderedQuestions.map((q, index) => ({
@@ -177,14 +180,14 @@ export async function POST(req: NextRequest) {
         telemetryCategory: "NORMAL_UNATTEMPTED",
       }));
 
-      await QuestionResponseModel.insertMany(responseDocs);
+      await QuestionResponseModel.insertMany(responseDocs, { ordered: false });
 
       return NextResponse.json(
         {
-          testId: String(testDoc._id),
+          testId: testMeta._id,
           attemptId: String(attemptDoc._id),
           questionCount: orderedQuestions.length,
-          totalMarks: testDoc.totalMarks,
+          totalMarks: testMeta.totalMarks,
         },
         { status: 201 }
       );

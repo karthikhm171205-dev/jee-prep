@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { ensureBuiltInTests, validateQuestionPayload } from "@/lib/seed";
+import { invalidateCatalogCache } from "@/lib/cache";
 import { handleApiError } from "@/lib/api-error";
 import { QuestionModel } from "@/models";
 import type { SeedQuestion } from "@/data/seedQuestions";
@@ -54,6 +55,7 @@ export async function POST(req: NextRequest) {
     });
 
     await ensureBuiltInTests(true);
+    invalidateCatalogCache();
 
     return NextResponse.json(
       {
