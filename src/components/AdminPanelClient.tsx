@@ -9,7 +9,6 @@ import {
   EyeOff,
   Lock,
   LogOut,
-  Mail,
   Pencil,
   Plus,
   Search,
@@ -60,7 +59,6 @@ export function AdminPanelClient() {
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   // Admin login form
-  const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [showLoginPwd, setShowLoginPwd] = useState(false);
   const [loggingIn, setLoggingIn] = useState(false);
@@ -162,7 +160,7 @@ export function AdminPanelClient() {
       const res = await fetch("/api/admin/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+        body: JSON.stringify({ password: loginPassword }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -354,7 +352,7 @@ export function AdminPanelClient() {
                   Admin Panel Sign In
                 </h1>
                 <p className="text-xs text-slate-400">
-                  Manage student accounts, target exams, statuses, and details.
+                  Enter your unique admin password to manage users and details.
                 </p>
               </div>
             </div>
@@ -368,32 +366,10 @@ export function AdminPanelClient() {
             <form onSubmit={handleAdminLogin} className="space-y-4">
               <div>
                 <label
-                  htmlFor="admin-email"
-                  className="mb-1.5 block text-xs font-medium text-slate-300"
-                >
-                  Admin Email
-                </label>
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                  <input
-                    id="admin-email"
-                    name="email"
-                    type="email"
-                    required
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="admin@jeeprep.local"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2.5 pr-3 pl-9 text-sm text-white placeholder:text-slate-600 focus:border-amber-400 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
                   htmlFor="admin-password"
                   className="mb-1.5 block text-xs font-medium text-slate-300"
                 >
-                  Admin Password
+                  Unique Admin Password
                 </label>
                 <div className="relative">
                   <Lock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -402,9 +378,10 @@ export function AdminPanelClient() {
                     name="password"
                     type={showLoginPwd ? "text" : "password"}
                     required
+                    autoComplete="current-password"
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="Enter admin password"
+                    placeholder="Enter unique admin password"
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2.5 pr-10 pl-9 text-sm text-white placeholder:text-slate-600 focus:border-amber-400 focus:outline-none"
                   />
                   <button

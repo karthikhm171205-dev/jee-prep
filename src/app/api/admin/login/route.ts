@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
 import { handleApiError } from "@/lib/api-error";
@@ -9,43 +10,57 @@ import {
 import { ensureAdminUser } from "@/lib/seed";
 import { UserModel } from "@/models";
 
+function safeSecretMatch(input: string, expected: string): boolean {
+  const inputDigest = crypto.createHash("sha256").update(input).digest();
+  const expectedDigest = crypto.createHash("sha256").update(expected).digest();
+  return crypto.timingSafeEqual(inputDigest, expectedDigest);
+}
+
 export async function POST(req: NextRequest) {
   try {
     await connectToDatabase();
     await ensureAdminUser();
 
     const body = (await req.json()) as {
-      email?: string;
       password?: string;
     };
 
-    const email =
-      typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
     const password = typeof body.password === "string" ? body.password : "";
 
-    if (!email || !password) {
+    if (!password) {
       return NextResponse.json(
-        { error: "Admin email and password are required." },
+        { error: "Admin password is required." },
         { status: 400 }
       );
     }
 
-    const adminDoc = await UserModel.findOne({ email, role: "ADMIN" })
+    const adminDocs = await UserModel.find({ role: "ADMIN" })
+      .sort({ createdAt: 1 })
       .select("+passwordHash")
       .exec();
 
-    if (
-      !adminDoc ||
-      !adminDoc.passwordHash ||
-      !verifyPassword(password, adminDoc.passwordHash)
-    ) {
+    const envPassword = process.env.ADMIN_PASSWORD?.trim();
+    const envMatched = Boolean(envPassword && safeSecretMatch(password, envPassword));
+
+    let matchedAdmin = envMatched
+      ? adminDocs.find((doc) => doc.isActive !== false) ?? adminDocs[0] ?? null
+      : null;
+
+    if (!matchedAdmin) {
+      matchedAdmin =
+        adminDocs.find(
+          (doc) => doc.passwordHash && verifyPassword(password, doc.passwordHash)
+        ) ?? null;
+    }
+
+    if (!matchedAdmin) {
       return NextResponse.json(
-        { error: "Invalid administrator credentials." },
+        { error: "Invalid administrator password." },
         { status: 401 }
       );
     }
 
-    if (adminDoc.isActive === false) {
+    if (matchedAdmin.isActive === false) {
       return NextResponse.json(
         { error: "This administrator account is disabled." },
         { status: 403 }
@@ -53,11 +68,11 @@ export async function POST(req: NextRequest) {
     }
 
     const adminSession: SessionUser = {
-      userId: String(adminDoc._id),
-      name: adminDoc.name,
-      email: adminDoc.email,
-      avatarInitials: adminDoc.avatarInitials,
-      targetExam: adminDoc.targetExam,
+      userId: String(matchedAdmin._id),
+      name: matchedAdmin.name,
+      email: matchedAdmin.email,
+      avatarInitials: matchedAdmin.avatarInitials,
+      targetExam: matchedAdmin.targetExam,
       role: "ADMIN",
     };
 
