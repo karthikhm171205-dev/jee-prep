@@ -59,7 +59,29 @@ export async function GET(req: NextRequest) {
                 $cond: [{ $eq: ["$status", "SUBMITTED"] }, "$percentage", null],
               },
             },
+            bestPercentage: {
+              $max: {
+                $cond: [{ $eq: ["$status", "SUBMITTED"] }, "$percentage", null],
+              },
+            },
             lastActiveAt: { $max: "$updatedAt" },
+            latestSubmitted: {
+              $max: {
+                $cond: [
+                  { $eq: ["$status", "SUBMITTED"] },
+                  {
+                    submittedAt: "$submittedAt",
+                    _id: "$_id",
+                    testTitle: "$testSnapshot.title",
+                    totalScore: "$totalScore",
+                    maxScore: "$maxScore",
+                    percentage: "$percentage",
+                    accuracy: "$accuracy",
+                  },
+                  null,
+                ],
+              },
+            },
           },
         },
       ]),
@@ -77,7 +99,22 @@ export async function GET(req: NextRequest) {
               typeof s.avgPercentage === "number"
                 ? Math.round(s.avgPercentage * 10) / 10
                 : null,
+            bestPercentage:
+              typeof s.bestPercentage === "number"
+                ? Math.round(s.bestPercentage * 10) / 10
+                : null,
             lastActiveAt: s.lastActiveAt ?? null,
+            latestResult: s.latestSubmitted
+              ? {
+                  _id: String(s.latestSubmitted._id),
+                  testTitle: s.latestSubmitted.testTitle,
+                  totalScore: s.latestSubmitted.totalScore,
+                  maxScore: s.latestSubmitted.maxScore,
+                  percentage: s.latestSubmitted.percentage,
+                  accuracy: s.latestSubmitted.accuracy,
+                  submittedAt: s.latestSubmitted.submittedAt,
+                }
+              : null,
           },
         ])
     );
@@ -87,7 +124,9 @@ export async function GET(req: NextRequest) {
         attemptCount: 0,
         submittedCount: 0,
         avgPercentage: null,
+        bestPercentage: null,
         lastActiveAt: null,
+        latestResult: null,
       };
       return {
         _id: String(u._id),
@@ -199,7 +238,9 @@ export async function POST(req: NextRequest) {
           attemptCount: 0,
           submittedCount: 0,
           avgPercentage: null,
+          bestPercentage: null,
           lastActiveAt: null,
+          latestResult: null,
         },
       },
       { status: 201 }

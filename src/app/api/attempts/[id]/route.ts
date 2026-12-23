@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/db";
-import { getSessionUser } from "@/lib/auth";
+import { getAdminSession, getSessionUser } from "@/lib/auth";
 import { getCachedQuestionsMap } from "@/lib/cache";
 import { handleApiError } from "@/lib/api-error";
 import { getEffectiveMarkingRule } from "@/lib/scoring";
@@ -24,8 +24,11 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const sessionUser = await getSessionUser();
-    if (!sessionUser) {
+    const [sessionUser, adminSession] = await Promise.all([
+      getSessionUser(),
+      getAdminSession(),
+    ]);
+    if (!sessionUser && !adminSession) {
       return NextResponse.json(
         {
           error: "Please log in to view this test attempt.",
@@ -45,7 +48,11 @@ export async function GET(
         { status: 404 }
       );
     }
-    if (attempt.userId && String(attempt.userId) !== sessionUser.userId) {
+    if (
+      !adminSession &&
+      attempt.userId &&
+      String(attempt.userId) !== sessionUser?.userId
+    ) {
       return NextResponse.json(
         { error: "You do not have permission to access this attempt." },
         { status: 403 }

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateText } from "ai";
 import { connectToDatabase } from "@/lib/db";
-import { getSessionUser } from "@/lib/auth";
+import { getAdminSession, getSessionUser } from "@/lib/auth";
 import { getCachedQuestionsMap } from "@/lib/cache";
 import { handleApiError } from "@/lib/api-error";
 import {
@@ -19,8 +19,11 @@ import type { QuestionDTO } from "@/types/jee";
 
 export async function POST(req: NextRequest) {
   try {
-    const sessionUser = await getSessionUser();
-    if (!sessionUser) {
+    const [sessionUser, adminSession] = await Promise.all([
+      getSessionUser(),
+      getAdminSession(),
+    ]);
+    if (!sessionUser && !adminSession) {
       return NextResponse.json(
         { error: "Please sign in to use the AI Tutor.", code: "AUTH_REQUIRED" },
         { status: 401 }
@@ -90,7 +93,11 @@ export async function POST(req: NextRequest) {
     if (body.attemptId) {
       const attempt = await TestAttemptModel.findById(body.attemptId).lean();
       if (attempt) {
-        if (attempt.userId && String(attempt.userId) !== sessionUser.userId) {
+        if (
+          !adminSession &&
+          attempt.userId &&
+          String(attempt.userId) !== sessionUser?.userId
+        ) {
           return NextResponse.json({ error: "Forbidden." }, { status: 403 });
         }
         if (attempt.status !== "SUBMITTED") {

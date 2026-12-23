@@ -4,7 +4,9 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  BarChart3,
   CheckCircle2,
+  ClipboardList,
   Eye,
   EyeOff,
   Lock,
@@ -19,6 +21,11 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import {
+  AllResultsFeed,
+  StudentResultsModal,
+  type AdminUserSummaryRow,
+} from "@/components/AdminResultsPanel";
 
 interface AdminSession {
   userId: string;
@@ -28,22 +35,7 @@ interface AdminSession {
   role: "ADMIN";
 }
 
-interface AdminUserRow {
-  _id: string;
-  name: string;
-  email: string;
-  avatarInitials: string;
-  targetExam: "MAINS" | "ADVANCED" | "BOTH";
-  role: "USER" | "ADMIN";
-  isActive: boolean;
-  notes: string;
-  createdAt: string;
-  updatedAt: string;
-  attemptCount: number;
-  submittedCount: number;
-  avgPercentage: number | null;
-  lastActiveAt: string | null;
-}
+type AdminUserRow = AdminUserSummaryRow;
 
 const TARGET_LABELS: Record<"MAINS" | "ADVANCED" | "BOTH", string> = {
   MAINS: "JEE Main",
@@ -57,6 +49,9 @@ export function AdminPanelClient() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"USERS" | "RESULTS">("USERS");
+  const [selectedResultUser, setSelectedResultUser] =
+    useState<AdminUserRow | null>(null);
 
   // Admin login form
   const [loginPassword, setLoginPassword] = useState("");
@@ -310,7 +305,8 @@ export function AdminPanelClient() {
     const active = users.filter((u) => u.isActive).length;
     const admins = users.filter((u) => u.role === "ADMIN").length;
     const totalAttempts = users.reduce((acc, u) => acc + u.attemptCount, 0);
-    return { total, active, admins, totalAttempts };
+    const submittedAttempts = users.reduce((acc, u) => acc + u.submittedCount, 0);
+    return { total, active, admins, totalAttempts, submittedAttempts };
   }, [users]);
 
   if (loading) {
@@ -516,15 +512,52 @@ export function AdminPanelClient() {
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
               <span>Total Test Attempts</span>
-              <Users className="h-4 w-4 text-blue-600" />
+              <ClipboardList className="h-4 w-4 text-blue-600" />
             </div>
-            <div className="mt-2 font-mono text-2xl font-bold text-slate-900">
-              {metrics.totalAttempts}
+            <div className="mt-2 flex items-baseline gap-2 font-mono text-2xl font-bold text-slate-900">
+              <span>{metrics.totalAttempts}</span>
+              <span className="text-xs font-medium text-emerald-700">
+                ({metrics.submittedAttempts} submitted)
+              </span>
             </div>
           </div>
         </section>
 
+        {/* Admin Section Tabs */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab("USERS")}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+              activeTab === "USERS"
+                ? "bg-slate-900 text-white shadow-xs"
+                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            Users &amp; Accounts ({users.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("RESULTS")}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+              activeTab === "RESULTS"
+                ? "bg-slate-900 text-white shadow-xs"
+                : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <BarChart3 className="h-3.5 w-3.5" />
+            All Student Results ({metrics.totalAttempts})
+          </button>
+        </div>
+
         {/* Controls Bar */}
+        {activeTab === "RESULTS" ? (
+          <AllResultsFeed
+            users={users}
+            onOpenStudentResults={(u) => setSelectedResultUser(u)}
+          />
+        ) : (
         <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -671,12 +704,21 @@ export function AdminPanelClient() {
                         )}
                       </td>
 
-                      <td className="px-3 py-3 font-mono text-slate-700">
-                        {u.attemptCount} ({u.submittedCount} done)
-                        {u.avgPercentage !== null && (
-                          <span className="ml-1 text-slate-500">
-                            &middot; {u.avgPercentage}%
-                          </span>
+                      <td className="px-3 py-3">
+                        <div className="font-mono text-slate-700">
+                          {u.attemptCount} ({u.submittedCount} done)
+                          {u.avgPercentage !== null && (
+                            <span className="ml-1 text-slate-500">
+                              &middot; Avg {u.avgPercentage}%
+                            </span>
+                          )}
+                        </div>
+                        {u.latestResult && (
+                          <div className="mt-0.5 text-[11px] text-blue-700">
+                            Latest: {u.latestResult.totalScore}/
+                            {u.latestResult.maxScore} (
+                            {u.latestResult.percentage.toFixed(1)}%)
+                          </div>
                         )}
                       </td>
 
@@ -694,6 +736,15 @@ export function AdminPanelClient() {
 
                       <td className="py-3 pl-3 text-right">
                         <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedResultUser(u)}
+                            className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 font-medium text-blue-700 hover:bg-blue-100"
+                          >
+                            <BarChart3 className="h-3 w-3" />
+                            Results ({u.attemptCount})
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => openEditModal(u)}
@@ -722,7 +773,16 @@ export function AdminPanelClient() {
             </table>
           </div>
         </section>
+        )}
       </main>
+
+      {/* INDIVIDUAL STUDENT RESULTS MODAL */}
+      {selectedResultUser && (
+        <StudentResultsModal
+          user={selectedResultUser}
+          onClose={() => setSelectedResultUser(null)}
+        />
+      )}
 
       {/* EDIT USER MODAL */}
       {editingUser && (
